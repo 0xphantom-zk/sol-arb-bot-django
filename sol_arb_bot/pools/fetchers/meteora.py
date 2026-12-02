@@ -1,0 +1,55 @@
+import os
+
+from dotenv import load_dotenv
+
+from .base import BaseDexFetcher, register_dex
+
+load_dotenv()  # Load environment variables from .env file
+min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default
+
+
+@register_dex("METEORA")
+class MeteoraFetcher(BaseDexFetcher):
+    dex_name = "METEORA"
+    api_url = "https://dlmm.datapi.meteora.ag/pools"
+
+    def fetch_pools(self):
+        payload = self.get_json(
+            {
+                "page": 1,
+                "page_size": 1000,  # Max limit (verify if API restricts, 1000 is standard)
+                "sort_by": "tvl:desc",  # Sort by TVL descending
+            }
+        )
+        items = payload.get("data", []) if isinstance(payload, dict) else payload
+        results = []
+        for item in items:  # Limit to 1000 items
+            vol = item.get("volume", {})
+            vol_24h = (
+                vol.get("24h", 0.0)
+                if isinstance(vol, dict)
+                else item.get("trade_volume_24h", 0.0)
+            )
+            token_a = item.get("token_x", {})
+            token_b = item.get("token_y", {})
+            poolconfig = item.get("pool_config", {})
+            fee_bps = poolconfig.get("base_fee_pct", 0.25) + poolconfig.get(
+                "dynamic_fee_pct", 0
+            )
+            tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
+            if tvl < min_tvl:  # Filter out pools with TVL less than $5,000
+                continue
+            results.append(
+                {
+                    "dex": self.dex_name,
+                    "pool_address": item.get("address", ""),
+                    "pair_name": f"{token_a.get('symbol', '?')}/{token_b.get('symbol', '?')}",
+                    "token_a_mint": token_a.get("address", ""),
+                    "token_b_mint": token_b.get("address", ""),
+                    "price": float(item.get("current_price") or 0.0),
+                    "tvl": tvl,
+                    "volume_24h": float(vol_24h or 0.0),
+                    "fee_bps": (float(fee_bps)) if fee_bps is not None else 0,
+                }
+            )
+        return results

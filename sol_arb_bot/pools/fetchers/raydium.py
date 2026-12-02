@@ -1,0 +1,47 @@
+import os
+
+from dotenv import load_dotenv
+
+from .base import BaseDexFetcher, register_dex
+
+load_dotenv()  # Load environment variables from .env file
+min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default
+
+
+@register_dex("RAYDIUM")
+class RaydiumFetcher(BaseDexFetcher):
+    dex_name = "RAYDIUM"
+    api_url = "https://api-v3.raydium.io/pools/info/list"
+
+    def fetch_pools(self):
+        payload = self.get_json(
+            {
+                "poolType": "all",
+                "poolSortField": "liquidity",
+                "sortType": "desc",
+                "pageSize": 1000,
+                "page": 1,
+            }
+        )
+        results = []
+        if payload.get("success"):
+            for item in payload.get("data", {}).get("data", []):
+                mint_a = item.get("mintA", {})
+                mint_b = item.get("mintB", {})
+                tvl = float(item.get("tvl") or 0.0)
+                if tvl < min_tvl:  # Filter out pools with TVL less than $5,000
+                    continue
+                results.append(
+                    {
+                        "dex": self.dex_name,
+                        "pool_address": item["id"],
+                        "pair_name": f"{mint_a.get('symbol', '?')}/{mint_b.get('symbol', '?')}",
+                        "token_a_mint": mint_a.get("address", ""),
+                        "token_b_mint": mint_b.get("address", ""),
+                        "price": float(item.get("price") or 0.0),
+                        "tvl": tvl,
+                        "volume_24h": float(item.get("day", {}).get("volume") or 0.0),
+                        "fee_bps": (float(item.get("feeRate")) * 100),
+                    }
+                )
+        return results

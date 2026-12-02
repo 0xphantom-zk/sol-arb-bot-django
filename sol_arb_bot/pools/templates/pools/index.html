@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Meteora, Orca & Raydium Pools</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 30px; }
+        .bar { display: flex; gap: 12px; margin-bottom: 20px; align-items: center; }
+        .filters a { padding: 7px 14px; border: 1px solid #333; text-decoration: none; color: #333; border-radius: 4px; }
+        .filters a.active { background: #333; color: #fff; }
+        input { padding: 7px; }
+        button { padding: 7px 12px; cursor: pointer; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { border: 1px solid #ddd; padding: 9px; text-align: left; }
+        th { background-color: #f4f4f4; }
+    </style>
+</head>
+<body>
+    <h1>Solana DEX Pools (Loaded from Database)</h1>
+
+    <div class="bar">
+        <div class="filters">
+            <a href="?dex=ALL&q={{ query }}" class="{% if selected_dex == 'ALL' %}active{% endif %}">ALL</a>
+            {% for dex in available_dexs %}
+                <a href="?dex={{ dex }}&q={{ query }}" class="{% if selected_dex == dex %}active{% endif %}">{{ dex }}</a>
+            {% endfor %}
+        </div>
+
+        <form method="get">
+            <input type="hidden" name="dex" value="{{ selected_dex }}">
+            <input type="text" name="q" placeholder="Search token (e.g. SOL)..." value="{{ query }}">
+            <button type="submit">Filter</button>
+        </form>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>DEX</th>
+                <th>Pair</th>
+                <th>Price</th>
+                <th>TVL ($)</th>
+                <th>24h Volume ($)</th>
+                <th>Fee (bps)</th>
+                <th>Pool Address</th>
+                <th>DB Updated</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for pool in pools %}
+            <tr>
+                <td><strong>{{ pool.dex }}</strong></td>
+                <td>{{ pool.pair_name }}</td>
+                <td>{{ pool.price|floatformat:6 }}</td>
+                <td>${{ pool.tvl|floatformat:2 }}</td>
+                <td>${{ pool.volume_24h|floatformat:2 }}</td>
+                <td>{{ pool.fee_bps }}</td>
+                <td>{{ pool.pool_address|truncatechars:14 }}</td>
+                <td>{{ pool.updated_at|date:"H:i:s" }}</td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="8">No pools in database yet. Run <code>python manage.py sync_pools</code> first.</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</body>
+</html>

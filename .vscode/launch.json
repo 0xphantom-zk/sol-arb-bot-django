@@ -1,0 +1,32 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Django: Run Server",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "C:/Users/Alex Wang/miniconda3/envs/env_kdu/python.exe",
+            "program": "${workspaceFolder}/sol_arb_bot/manage.py",
+            "cwd": "${workspaceFolder}/sol_arb_bot",
+            "args": [
+                "runserver",
+                "--noreload"
+            ],
+            "django": true,
+            "justMyCode": true
+        },
+        {
+            "name": "Django: Debug sync_pools",
+            "type": "debugpy",
+            "request": "launch",
+            "python": "C:/Users/Alex Wang/miniconda3/envs/env_kdu/python.exe",
+            "program": "${workspaceFolder}/sol_arb_bot/manage.py",
+            "cwd": "${workspaceFolder}/sol_arb_bot",
+            "args": [
+                "sync_pools"
+            ],
+            "django": true,
+            "justMyCode": true
+        }
+    ]
+}

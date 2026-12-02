@@ -1,0 +1,47 @@
+import _osx_support
+import os
+
+from dotenv import load_dotenv
+
+from .base import BaseDexFetcher, register_dex
+
+load_dotenv()  # Load environment variables from .env file
+min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default to $5,000 if not set
+
+
+@register_dex("ORCA")
+class OrcaFetcher(BaseDexFetcher):
+    dex_name = "ORCA"
+    api_url = "https://api.orca.so/v2/solana/pools"
+
+    def fetch_pools(self):
+        payload = self.get_json(
+            {
+                "size": 1000,  # Maximum pools per request
+                "sortBy": "tvl",  # Sort by TVL
+                "sortDirection": "desc",  # Descending order
+                "stats": "24h",  # Hydrate only 24h stats to reduce response size
+            }
+        )
+        results = []
+        for item in payload.get("data", []):
+            tok_a = item.get("tokenA", {})
+            tok_b = item.get("tokenB", {})
+            stats_24h = item.get("stats", {}).get("24h", {})
+            tvl = float(item.get("tvlUsdc") or item.get("tvl") or 0.0)
+            if tvl < min_tvl:  # Filter out pools with TVL less than $5,000
+                continue
+            results.append(
+                {
+                    "dex": self.dex_name,
+                    "pool_address": item.get("address", ""),
+                    "pair_name": f"{tok_a.get('symbol', '?')}/{tok_b.get('symbol', '?')}",
+                    "token_a_mint": tok_a.get("address", ""),
+                    "token_b_mint": tok_b.get("address", ""),
+                    "price": float(item.get("price") or 0.0),
+                    "tvl": tvl,
+                    "volume_24h": float(stats_24h.get("volume") or 0.0),
+                    "fee_bps": (item.get("feeRate")) / 10000,
+                }
+            )
+        return results
