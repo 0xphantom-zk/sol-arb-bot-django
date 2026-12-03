@@ -32,7 +32,7 @@ class RaydiumFetcher(BaseDexFetcher):
                 tvl = float(item.get("tvl") or 0.0)
                 volume_24h = float(item.get("day", {}).get("volume") or 0.0)
                 if (
-                    tvl < min_tvl and volume_24h < min_volume_24h
+                    tvl < min_tvl or volume_24h < min_volume_24h
                 ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $0
                     continue
                 results.append(

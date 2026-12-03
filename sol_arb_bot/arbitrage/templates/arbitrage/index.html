@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WSOL Arbitrage Routes</title>
+
+  <style>
+    body {
+      margin: 24px;
+      font-family: Arial, sans-serif;
+      color: #222;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .status-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: #e11d48;
+    }
+
+    .status-dot.online {
+      background: #16a34a;
+    }
+
+    .route-buttons {
+      margin-bottom: 20px;
+    }
+
+    .route-buttons button {
+      margin-right: 8px;
+      padding: 8px 14px;
+      border: 1px solid #333;
+      border-radius: 4px;
+      background: white;
+      cursor: pointer;
+    }
+
+    .route-buttons button.active {
+      background: #202124;
+      color: white;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    th,
+    td {
+      border: 1px solid #ccc;
+      padding: 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: #202124;
+      color: white;
+    }
+
+    tbody tr:nth-child(even) {
+      background: #f7f7f7;
+    }
+
+    .positive {
+      color: #087d36;
+      font-weight: bold;
+    }
+
+    .negative {
+      color: #b42318;
+      font-weight: bold;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>WSOL Arbitrage Routes</h1>
+
+  <div class="status-bar">
+    <span id="pools-status-dot" class="status-dot"></span>
+    <strong>Pools State:</strong>
+    <span id="pools-status-text">CHECKING</span>
+
+    <span id="pools-updated-label" style="display:none">| Updated:</span>
+    <strong id="local-pool-time"></strong>
+  </div>
+
+  <div class="route-buttons">
+    <button type="button" data-route="all" class="active">
+      ALL ROUTES
+    </button>
+    <button type="button" data-route="two">
+      2 HOP
+    </button>
+    <button type="button" data-route="three">
+      3 HOP
+    </button>
+  </div>
+
+  <section id="routes-two">
+    <h2>2-Hop Routes</h2>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Rank</th>
+          <th>Route</th>
+          <th>Start WSOL</th>
+          <th>End WSOL</th>
+          <th>Difference</th>
+          <th>Difference %</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        {% for route in routes_two %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>
+            WSOL → {{ route.middle_mint }} → WSOL
+            {% for pool in route.pools %}
+            <div>
+              {{ forloop.counter }}.
+              <strong>{{ pool.dex }}</strong>
+              — {{ pool.pair_name }}
+            </div>
+            {% endfor %}
+          </td>
+          <td>{{ route.start_amount|floatformat:8 }}</td>
+          <td>{{ route.end_amount|floatformat:8 }}</td>
+          <td class="{% if route.difference >= 0 %}positive{% else %}negative{% endif %}">
+            {{ route.difference|floatformat:8 }}
+          </td>
+          <td class="{% if route.difference_percent >= 0 %}positive{% else %}negative{% endif %}">
+            {{ route.difference_percent|floatformat:4 }}%
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6">No 2-hop WSOL routes found.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section id="routes-three">
+    <h2>3-Hop Routes</h2>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Rank</th>
+          <th>Route</th>
+          <th>Start WSOL</th>
+          <th>End WSOL</th>
+          <th>Difference</th>
+          <th>Difference %</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        {% for route in routes_three %}
+        <tr>
+          <td>{{ forloop.counter }}</td>
+          <td>
+            WSOL → {{ route.middle_mint }}
+            → {{ route.middle_2_mint }} → WSOL
+            {% for pool in route.pools %}
+            <div>
+              {{ forloop.counter }}.
+              <strong>{{ pool.dex }}</strong>
+              — {{ pool.pair_name }}
+            </div>
+            {% endfor %}
+          </td>
+          <td>{{ route.start_amount|floatformat:8 }}</td>
+          <td>{{ route.end_amount|floatformat:8 }}</td>
+          <td class="{% if route.difference >= 0 %}positive{% else %}negative{% endif %}">
+            {{ route.difference|floatformat:8 }}
+          </td>
+          <td class="{% if route.difference_percent >= 0 %}positive{% else %}negative{% endif %}">
+            {{ route.difference_percent|floatformat:4 }}%
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6">No 3-hop WSOL routes found.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <script>
+    let activeRoute = "all";
+    let lastPoolVersion =
+      "{{ pools_version|date:'U'|default:'0' }}";
+    let lastUpdateTime =
+      lastPoolVersion === "0"
+        ? null
+        : Number(lastPoolVersion) * 1000;
+    let lastChangeSeenAt = Date.now();
+
+    const statusDot =
+      document.getElementById("pools-status-dot");
+    const statusText =
+      document.getElementById("pools-status-text");
+    const updatedLabel =
+      document.getElementById("pools-updated-label");
+    const updatedTime =
+      document.getElementById("local-pool-time");
+
+    function formatTime(timestamp) {
+      if (!timestamp) {
+        return "";
+      }
+
+      return new Date(timestamp).toLocaleString(undefined, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+    }
+
+    function setPoolState(running) {
+      statusDot.classList.toggle("online", running);
+      statusText.textContent = running ? "ON" : "OFF";
+
+      if (running && lastUpdateTime) {
+        updatedLabel.style.display = "inline";
+        updatedTime.textContent =
+          formatTime(lastUpdateTime);
+      } else {
+        updatedLabel.style.display = "none";
+        updatedTime.textContent = "";
+      }
+    }
+
+    async function checkPools() {
+      try {
+        const response = await fetch(
+          "/arbitrage/pools-version/",
+          { cache: "no-store" }
+        );
+
+        if (!response.ok) {
+          throw new Error("Pool status unavailable");
+        }
+
+        const data = await response.json();
+
+        if (data.version !== lastPoolVersion) {
+          lastPoolVersion = data.version;
+          lastUpdateTime =
+            data.version === "0"
+              ? null
+              : Number(data.version) * 1000;
+          lastChangeSeenAt = Date.now();
+        }
+
+        const stopped =
+          Date.now() - lastChangeSeenAt > 130000;
+
+        setPoolState(!stopped);
+      } catch (error) {
+        setPoolState(false);
+      }
+    }
+
+    function showSelectedRoutes() {
+      const two =
+        document.getElementById("routes-two");
+
+      const three =
+        document.getElementById("routes-three");
+
+      two.style.display =
+        activeRoute === "all" ||
+        activeRoute === "two"
+          ? "block"
+          : "none";
+
+      three.style.display =
+        activeRoute === "all" ||
+        activeRoute === "three"
+          ? "block"
+          : "none";
+    }
+
+    document
+      .querySelectorAll("[data-route]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          document
+            .querySelectorAll("[data-route]")
+            .forEach((item) =>
+              item.classList.remove("active")
+            );
+
+          button.classList.add("active");
+          activeRoute = button.dataset.route;
+          showSelectedRoutes();
+        });
+      });
+
+    async function refreshTables() {
+      try {
+        const response = await fetch(
+          "/arbitrage/",
+          { cache: "no-store" }
+        );
+
+        if (!response.ok) {
+          return;
+        }
+
+        const html = await response.text();
+        const documentCopy =
+          new DOMParser().parseFromString(
+            html,
+            "text/html"
+          );
+
+        for (const id of [
+          "routes-two",
+          "routes-three",
+        ]) {
+          const current =
+            document.getElementById(id);
+
+          const updated =
+            documentCopy.getElementById(id);
+
+          if (current && updated) {
+            current.innerHTML =
+              updated.innerHTML;
+          }
+        }
+
+        showSelectedRoutes();
+      } catch (error) {
+        console.error(
+          "Table refresh failed:",
+          error
+        );
+      }
+    }
+
+    setPoolState(false);
+    showSelectedRoutes();
+
+    checkPools();
+    refreshTables();
+
+    setInterval(checkPools, 5000);
+    setInterval(refreshTables, 10000);
+  </script>
+</body>
+</html>

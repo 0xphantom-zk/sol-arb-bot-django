@@ -39,6 +39,8 @@ class Command(BaseCommand):
                     )
                 except Exception as e:
                     self.stdout.write(self.style.ERROR(f"[{dex_name}] Error: {e}"))
+                finally:
+                    fetcher.close()
 
             self.stdout.write("Waiting 100 seconds before next fetch...\n")
             time.sleep(100)

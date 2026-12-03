@@ -39,7 +39,7 @@ class MeteoraFetcher(BaseDexFetcher):
             )
             tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
             if (
-                tvl < min_tvl and float(vol_24h or 0.0) < min_volume_24h
+                tvl < min_tvl or vol_24h < min_volume_24h
             ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $0
                 continue
             results.append(
