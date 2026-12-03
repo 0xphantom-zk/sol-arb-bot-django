@@ -64,5 +64,53 @@
             {% endfor %}
         </tbody>
     </table>
+
+    <script>
+      let poolRefreshTimer = null;
+
+      async function refreshPoolTable() {
+        try {
+          const response = await fetch(
+            window.location.href,
+            { cache: "no-store" }
+          );
+
+          if (!response.ok) {
+            return;
+          }
+
+          const html = await response.text();
+          const parsed = new DOMParser().parseFromString(
+            html,
+            "text/html"
+          );
+
+          const currentTable =
+            document.querySelector("table tbody");
+
+          const updatedTable =
+            parsed.querySelector("table tbody");
+
+          if (currentTable && updatedTable) {
+            currentTable.innerHTML =
+              updatedTable.innerHTML;
+          }
+        } catch (error) {
+          console.error(
+            "Pool table refresh failed:",
+            error
+          );
+        }
+      }
+
+      clearInterval(poolRefreshTimer);
+
+      poolRefreshTimer = setInterval(
+        refreshPoolTable,
+        10000
+      );
+
+      refreshPoolTable();
+    </script>
 </body>
 </html>
