@@ -7,6 +7,7 @@ from .base import BaseDexFetcher, register_dex
 
 load_dotenv()  # Load environment variables from .env file
 min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default to $5,000 if not set
+min_volume_24h = float(os.getenv("MIN_VOLUME_24H", 0))  # Default to $25,000 if not set
 
 
 @register_dex("ORCA")
@@ -29,7 +30,10 @@ class OrcaFetcher(BaseDexFetcher):
             tok_b = item.get("tokenB", {})
             stats_24h = item.get("stats", {}).get("24h", {})
             tvl = float(item.get("tvlUsdc") or item.get("tvl") or 0.0)
-            if tvl < min_tvl:  # Filter out pools with TVL less than $5,000
+            volume_24h = float(stats_24h.get("volume") or 0.0)
+            if (
+                tvl < min_tvl and volume_24h < min_volume_24h
+            ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $25,000
                 continue
             results.append(
                 {
@@ -40,7 +44,7 @@ class OrcaFetcher(BaseDexFetcher):
                     "token_b_mint": tok_b.get("address", ""),
                     "price": float(item.get("price") or 0.0),
                     "tvl": tvl,
-                    "volume_24h": float(stats_24h.get("volume") or 0.0),
+                    "volume_24h": volume_24h,
                     "fee_bps": (item.get("feeRate")) / 10000,
                 }
             )

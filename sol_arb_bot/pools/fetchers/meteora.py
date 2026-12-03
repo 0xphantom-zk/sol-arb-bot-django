@@ -6,6 +6,7 @@ from .base import BaseDexFetcher, register_dex
 
 load_dotenv()  # Load environment variables from .env file
 min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default
+min_volume_24h = float(os.getenv("MIN_VOLUME_24H", 0))  # Default
 
 
 @register_dex("METEORA")
@@ -37,7 +38,9 @@ class MeteoraFetcher(BaseDexFetcher):
                 "dynamic_fee_pct", 0
             )
             tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
-            if tvl < min_tvl:  # Filter out pools with TVL less than $5,000
+            if (
+                tvl < min_tvl and float(vol_24h or 0.0) < min_volume_24h
+            ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $0
                 continue
             results.append(
                 {
