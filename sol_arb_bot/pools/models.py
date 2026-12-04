@@ -10,7 +10,7 @@ class LiquidityPool(models.Model):
     price = models.FloatField(default=0.0)
     tvl = models.FloatField(default=0.0)
     volume_24h = models.FloatField(default=0.0)
-    fee_bps = models.FloatField(default=0.25)
+    fee_bps = models.FloatField(default=0.0)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

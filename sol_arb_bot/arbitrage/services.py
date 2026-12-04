@@ -1,9 +1,9 @@
 import os
-
 from collections import defaultdict
-from pools.models import LiquidityPool
-from dotenv import load_dotenv
+
 from django.db.models import Q
+from dotenv import load_dotenv
+from pools.models import LiquidityPool
 
 load_dotenv()
 
@@ -31,8 +31,6 @@ def build_graph():
     return graph
 
 
-
-
 def get_pool_rate(pool, from_mint, to_mint):
     """
     Return the estimated to-mint amount for 1 unit of from-mint.
@@ -42,19 +40,25 @@ def get_pool_rate(pool, from_mint, to_mint):
     if price <= 0:
         return None
 
-    if (
-        from_mint == pool.token_a_mint
-        and to_mint == pool.token_b_mint
-    ):
+    if from_mint == pool.token_a_mint and to_mint == pool.token_b_mint:
         return price
 
-    if (
-        from_mint == pool.token_b_mint
-        and to_mint == pool.token_a_mint
-    ):
+    if from_mint == pool.token_b_mint and to_mint == pool.token_a_mint:
         return 1.0 / price
 
     return None
+
+
+def get_net_pool_rate(pool, from_mint, to_mint):
+    gross_rate = get_pool_rate(pool, from_mint, to_mint)
+
+    if gross_rate is None:
+        return None
+
+    fee_bps = float(pool.fee_bps or 0)
+    fee_fraction = fee_bps / 100
+
+    return gross_rate * (1.0 - fee_fraction)
 
 
 def find_two_hop_routes(limit=100):
@@ -63,7 +67,11 @@ def find_two_hop_routes(limit=100):
     start_amount = 1.0
 
     for middle_mint, first_pool in graph.get(SOL_MINT, []):
-        first_rate = get_pool_rate(first_pool, SOL_MINT, middle_mint)
+        first_rate = get_net_pool_rate(
+            first_pool,
+            SOL_MINT,
+            middle_mint,
+        )
         if first_rate is None:
             continue
 
@@ -74,7 +82,7 @@ def find_two_hop_routes(limit=100):
             if second_pool.pk == first_pool.pk:
                 continue
 
-            second_rate = get_pool_rate(
+            second_rate = get_net_pool_rate(
                 second_pool,
                 middle_mint,
                 SOL_MINT,
@@ -85,21 +93,21 @@ def find_two_hop_routes(limit=100):
             middle_amount = start_amount * first_rate
             end_amount = middle_amount * second_rate
             difference = end_amount - start_amount
-            difference_percent = (
-                difference / start_amount * 100
-            )
+            difference_percent = difference / start_amount * 100
 
-            routes.append({
-                "hops": 2,
-                "start_mint": SOL_MINT,
-                "middle_mint": middle_mint,
-                "end_mint": SOL_MINT,
-                "pools": [first_pool, second_pool],
-                "start_amount": start_amount,
-                "end_amount": end_amount,
-                "difference": difference,
-                "difference_percent": difference_percent,
-            })
+            routes.append(
+                {
+                    "hops": 2,
+                    "start_mint": SOL_MINT,
+                    "middle_mint": middle_mint,
+                    "end_mint": SOL_MINT,
+                    "pools": [first_pool, second_pool],
+                    "start_amount": start_amount,
+                    "end_amount": end_amount,
+                    "difference": difference,
+                    "difference_percent": difference_percent,
+                }
+            )
 
     routes.sort(
         key=lambda route: route["difference"],
@@ -114,7 +122,7 @@ def find_three_hop_routes(limit=100):
     start_amount = 1.0
 
     for middle_1, first_pool in graph.get(SOL_MINT, []):
-        first_rate = get_pool_rate(
+        first_rate = get_net_pool_rate(
             first_pool,
             SOL_MINT,
             middle_1,
@@ -129,7 +137,7 @@ def find_three_hop_routes(limit=100):
             if second_pool.pk == first_pool.pk:
                 continue
 
-            second_rate = get_pool_rate(
+            second_rate = get_net_pool_rate(
                 second_pool,
                 middle_1,
                 middle_2,
@@ -149,7 +157,7 @@ def find_three_hop_routes(limit=100):
                 }:
                     continue
 
-                third_rate = get_pool_rate(
+                third_rate = get_net_pool_rate(
                     third_pool,
                     middle_2,
                     SOL_MINT,
@@ -159,26 +167,26 @@ def find_three_hop_routes(limit=100):
 
                 end_amount = amount_after_two_hops * third_rate
                 difference = end_amount - start_amount
-                difference_percent = (
-                    difference / start_amount * 100
-                )
+                difference_percent = difference / start_amount * 100
 
-                routes.append({
-                    "hops": 3,
-                    "start_mint": SOL_MINT,
-                    "middle_mint": middle_1,
-                    "middle_2_mint": middle_2,
-                    "end_mint": SOL_MINT,
-                    "pools": [
-                        first_pool,
-                        second_pool,
-                        third_pool,
-                    ],
-                    "start_amount": start_amount,
-                    "end_amount": end_amount,
-                    "difference": difference,
-                    "difference_percent": difference_percent,
-                })
+                routes.append(
+                    {
+                        "hops": 3,
+                        "start_mint": SOL_MINT,
+                        "middle_mint": middle_1,
+                        "middle_2_mint": middle_2,
+                        "end_mint": SOL_MINT,
+                        "pools": [
+                            first_pool,
+                            second_pool,
+                            third_pool,
+                        ],
+                        "start_amount": start_amount,
+                        "end_amount": end_amount,
+                        "difference": difference,
+                        "difference_percent": difference_percent,
+                    }
+                )
 
     routes.sort(
         key=lambda route: route["difference"],
