@@ -119,7 +119,13 @@ def build_orca_whirlpool_swap_ix(
     low = sqrt_price_limit & ((1 << 64) - 1)
     high = sqrt_price_limit >> 64
     data = discriminator + struct.pack(
-        "<QQQQ??", hop.quoted_amount_in, min_amount_out, low, high, True, a_to_b
+        "<QQQQ??",
+        hop.quoted_amount_in,
+        min_amount_out,
+        low,
+        high,
+        True,
+        a_to_b,
     )
 
     owner_ata_a = user_token_in if a_to_b else user_token_out
@@ -173,7 +179,9 @@ def build_raydium_clmm_swap_ix(
         *(
             [
                 AccountMeta(
-                    p["tick_array_bitmap_extension"], is_signer=False, is_writable=True
+                    p["tick_array_bitmap_extension"],
+                    is_signer=False,
+                    is_writable=True,
                 )
             ]
             if p.get("tick_array_bitmap_extension") is not None
@@ -305,9 +313,15 @@ def compile_route_instructions(
                 f"Route is disconnected between hops {idx} and {idx + 1}: "
                 "the previous output mint must equal the next input mint."
             )
+        if idx < len(hops) - 1:
+            next_hop = hops[idx + 1]
+            if hop.quoted_amount_out < next_hop.quoted_amount_in:
+                raise ValueError(f"Hop {idx + 1} output is below next hop input.")
 
     if min_final_wsol_out < 0 or min_final_wsol_out >= 1 << 64:
         raise ValueError("min_final_wsol_out must be a valid u64 value.")
+    if min_final_wsol_out > hops[-1].quoted_amount_out:
+        raise ValueError("min_final_wsol_out exceeds the final hop's quoted output.")
 
     ixs = []
     for idx, hop in enumerate(hops):

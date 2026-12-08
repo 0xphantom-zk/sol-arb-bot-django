@@ -9,7 +9,10 @@ from solders.address_lookup_table_account import (
     AddressLookupTableAccount,
     derive_lookup_table_address,
 )
-from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
+from solders.compute_budget import (
+    set_compute_unit_limit,
+    set_compute_unit_price,
+)
 from solders.instruction import AccountMeta, Instruction
 from solders.keypair import Keypair
 from solders.message import MessageV0
@@ -25,9 +28,7 @@ ALT_META_SIZE = 56
 DEFAULT_COMPUTE_UNIT_LIMIT = 1_400_000
 
 
-def parse_lookup_table(
-    pubkey: Pubkey, raw_data: bytes
-) -> AddressLookupTableAccount:
+def parse_lookup_table(pubkey: Pubkey, raw_data: bytes) -> AddressLookupTableAccount:
     if len(raw_data) < ALT_META_SIZE:
         raise ValueError("Address lookup table data is shorter than its metadata.")
 
@@ -59,9 +60,7 @@ async def load_lookup_tables(
     for pubkey, account in zip(alt_pubkeys, response.value, strict=True):
         if account is None or not account.data:
             raise ValueError(f"Address lookup table account {pubkey} was not found.")
-        tables.append(
-            parse_lookup_table(pubkey, _decode_account_data(account.data))
-        )
+        tables.append(parse_lookup_table(pubkey, _decode_account_data(account.data)))
     return tables
 
 
@@ -76,8 +75,8 @@ async def load_wallet_and_atas(
     wsol_info = await client.get_account_info(wsol_ata, commitment=Confirmed)
     if not wsol_info.value or not wsol_info.value.data:
         raise ValueError(
-            "The wSOL associated token account does not exist. Create and fund it "
-            "before starting the bot."
+            "The wSOL associated token account does not exist. "
+            "Create and fund it before starting the bot."
         )
 
     wsol_data = _decode_account_data(wsol_info.value.data)
@@ -110,9 +109,7 @@ async def prepare_simulation_params(
     compute_unit_limit: int = DEFAULT_COMPUTE_UNIT_LIMIT,
 ) -> dict[str, Any]:
     if route_swap_instructions is not None and swap_hops is not None:
-        raise ValueError(
-            "Provide route_swap_instructions or swap_hops, not both."
-        )
+        raise ValueError("Provide route_swap_instructions or swap_hops, not both.")
     if route_swap_instructions is None and swap_hops is None:
         raise ValueError("Provide route swap instructions or swap_hops.")
     if compute_unit_limit <= 0:
@@ -180,7 +177,9 @@ async def create_bot_alt(
     addresses_to_store: list[Pubkey],
 ) -> str:
     if not addresses_to_store or len(addresses_to_store) > 256:
-        raise ValueError("An address lookup table must store between 1 and 256 addresses.")
+        raise ValueError(
+            "An address lookup table must store between 1 and 256 addresses."
+        )
 
     slot = (await client.get_slot()).value
     authority = payer.pubkey()

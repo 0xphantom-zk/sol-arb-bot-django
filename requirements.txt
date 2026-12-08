@@ -2,3 +2,4 @@ Django
 dotenv
 requests
 solders
+solana
