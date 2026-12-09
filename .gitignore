@@ -6,8 +6,32 @@ __pycache__/
 venv/
 .pytest_cache/
 .mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+node_modules/
+apikey.txt
 
 # Environment files
 .env
 .env.*
 !.env.example
+
+# Django
+*.log
+db.sqlite3
+db.sqlite3-journal
+/media/
+/staticfiles/
+
+# IDE and editor files
+.vscode/
+.idea/
+
+# Local tools and services
+.kilo/
+.surfpool/
+
+# OS files
+.DS_Store
