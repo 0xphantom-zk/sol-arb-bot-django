@@ -6,6 +6,9 @@ from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
+from solders.pubkey import Pubkey
+
+from arbitrage.services.dex_builders import SwapHop
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -37,7 +40,7 @@ async def get_quote(
     mint_out,
     slippage_bps=50,
     max_retries=3,
-):
+) -> SwapHop:
     api_key = os.getenv("DJANGO_API_KEY")
     if not api_key:
         raise RuntimeError("DJANGO_API_KEY is not configured")
@@ -75,7 +78,16 @@ async def get_quote(
                     continue
 
                 response.raise_for_status()
-                return response.json()
+                quote = response.json()
+                return SwapHop(
+                    dex=quote["dex"],
+                    pool_address=Pubkey.from_string(quote["pool_address"]),
+                    mint_in=Pubkey.from_string(quote["mint_in"]),
+                    mint_out=Pubkey.from_string(quote["mint_out"]),
+                    quoted_amount_in=int(quote["quoted_amount_in"]),
+                    quoted_amount_out=int(quote["quoted_amount_out"]),
+                    pool_accounts=quote["pool_accounts"],
+                )
 
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429 and attempt < max_retries:
