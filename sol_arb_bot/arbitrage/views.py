@@ -3,7 +3,7 @@ from django.http import JsonResponse
 from django.shortcuts import render
 from pools.models import LiquidityPool
 
-from .services import find_three_hop_routes, find_two_hop_routes
+from .routes import find_three_hop_routes, find_two_hop_routes
 
 
 def index(request):

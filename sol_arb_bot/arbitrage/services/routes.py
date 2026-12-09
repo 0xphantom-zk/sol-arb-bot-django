@@ -54,6 +54,18 @@ def get_pool_rate(pool, from_mint, to_mint):
     return None
 
 
+def get_net_pool_rate(pool, from_mint, to_mint):
+    gross_rate = get_pool_rate(pool, from_mint, to_mint)
+
+    if gross_rate is None:
+        return None
+
+    fee_bps = float(pool.fee_bps or 0)
+    fee_fraction = fee_bps / 100
+
+    return gross_rate * (1.0 - fee_fraction)
+
+
 def find_two_hop_routes(limit=100):
     graph = build_graph()
     routes = []
@@ -186,3 +198,19 @@ def find_three_hop_routes(limit=100):
         reverse=True,
     )
     return routes[:limit]
+
+
+# def find_routes(limit=100):
+#     """
+#     Combine 2-hop and 3-hop routes and return the highest 100 differences.
+#     """
+#     routes = (
+#         find_two_hop_routes(limit=limit)
+#         + find_three_hop_routes(limit=limit)
+#     )
+
+#     routes.sort(
+#         key=lambda route: route["difference"],
+#         reverse=True,
+#     )
+#     return routes[:limit]
