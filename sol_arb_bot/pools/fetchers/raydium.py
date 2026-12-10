@@ -31,6 +31,10 @@ class RaydiumFetcher(BaseDexFetcher):
                 mint_b = item.get("mintB", {})
                 tvl = float(item.get("tvl") or 0.0)
                 volume_24h = float(item.get("day", {}).get("volume") or 0.0)
+                pooltype = item.get("pooltype", [])
+                dex_type = normalize_raydium_dex(pooltype)
+                if dex_type is None:
+                    continue
                 if (
                     tvl < min_tvl or volume_24h < min_volume_24h
                 ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $0
@@ -38,6 +42,7 @@ class RaydiumFetcher(BaseDexFetcher):
                 results.append(
                     {
                         "dex": self.dex_name,
+                        "dex_type": dex_type,
                         "pool_address": item["id"],
                         "pair_name": f"{mint_a.get('symbol', '?')}/{mint_b.get('symbol', '?')}",
                         "token_a_mint": mint_a.get("address", ""),
@@ -49,3 +54,15 @@ class RaydiumFetcher(BaseDexFetcher):
                     }
                 )
         return results
+
+
+def normalize_raydium_dex(pooltype: list[str]) -> str | None:
+    """Maps Raydium API `pooltype` list to the internal SwapHop.dex identifier."""
+    types = set(pooltype)
+    if "Clmm" in types:
+        return "raydium_clmm"
+    if "Cpmm" in types:
+        return "raydium_cpmm"
+    if "Amm" in types:
+        return "raydium_amm_v4"
+    return None

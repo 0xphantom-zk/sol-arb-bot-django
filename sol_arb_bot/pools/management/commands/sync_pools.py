@@ -27,6 +27,7 @@ class Command(BaseCommand):
                                     dex=item["dex"],
                                     pool_address=item["pool_address"],
                                     defaults={
+                                        "dex_type": item["dex_type"],
                                         "pair_name": item["pair_name"],
                                         "token_a_mint": item["token_a_mint"],
                                         "token_b_mint": item["token_b_mint"],
@@ -55,4 +56,4 @@ class Command(BaseCommand):
                     fetcher.close()
 
             self.stdout.write("Waiting 100 seconds before next fetch...\n")
-            time.sleep(100)
+            time.sleep(30)

@@ -19,7 +19,7 @@ class BaseDexFetcher(ABC):
     dex_name = ""
     api_url = ""
 
-    def __init__(self, timeout: int = 30):
+    def __init__(self, timeout: int = 9):
         self.timeout = timeout
         self.headers = {
             "User-Agent": (

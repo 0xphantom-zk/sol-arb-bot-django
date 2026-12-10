@@ -25,6 +25,9 @@ class MeteoraFetcher(BaseDexFetcher):
         items = payload.get("data", []) if isinstance(payload, dict) else payload
         results = []
         for item in items:  # Limit to 1000 items
+            dex_type = (
+                "meteora"  # Assuming all items are from Meteora, adjust if needed
+            )
             vol = item.get("volume", {})
             vol_24h = (
                 vol.get("24h", 0.0)
@@ -45,6 +48,7 @@ class MeteoraFetcher(BaseDexFetcher):
             results.append(
                 {
                     "dex": self.dex_name,
+                    "dex_type": dex_type,
                     "pool_address": item.get("address", ""),
                     "pair_name": f"{token_a.get('symbol', '?')}/{token_b.get('symbol', '?')}",
                     "token_a_mint": token_a.get("address", ""),

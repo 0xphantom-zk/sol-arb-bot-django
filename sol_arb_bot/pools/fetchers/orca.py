@@ -26,6 +26,7 @@ class OrcaFetcher(BaseDexFetcher):
         )
         results = []
         for item in payload.get("data", []):
+            dex_type = "orca"  # Assuming all items are from Orca, adjust if needed
             tok_a = item.get("tokenA", {})
             tok_b = item.get("tokenB", {})
             stats_24h = item.get("stats", {}).get("24h", {})
@@ -38,6 +39,7 @@ class OrcaFetcher(BaseDexFetcher):
             results.append(
                 {
                     "dex": self.dex_name,
+                    "dex_type": dex_type,
                     "pool_address": item.get("address", ""),
                     "pair_name": f"{tok_a.get('symbol', '?')}/{tok_b.get('symbol', '?')}",
                     "token_a_mint": tok_a.get("address", ""),

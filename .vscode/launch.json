@@ -5,7 +5,6 @@
             "name": "Django: Run Server",
             "type": "debugpy",
             "request": "launch",
-            "python": "C:/Users/Alex Wang/miniconda3/envs/env_kdu/python.exe",
             "program": "${workspaceFolder}/sol_arb_bot/manage.py",
             "cwd": "${workspaceFolder}/sol_arb_bot",
             "args": [
@@ -19,7 +18,6 @@
             "name": "Django: Debug sync_pools",
             "type": "debugpy",
             "request": "launch",
-            "python": "C:/Users/Alex Wang/miniconda3/envs/env_kdu/python.exe",
             "program": "${workspaceFolder}/sol_arb_bot/manage.py",
             "cwd": "${workspaceFolder}/sol_arb_bot",
             "args": [
