@@ -146,10 +146,8 @@ class Command(BaseCommand):
         tip_share_bps: int,
         max_tip_lamports: int,
     ) -> None:
-        quote_http_client = httpx.AsyncClient(timeout=30.0)
-        execution_http_client = (
-            httpx.AsyncClient(timeout=2.5) if live_enabled else None
-        )
+        quote_http_client = httpx.AsyncClient(timeout=5.0)
+        execution_http_client = httpx.AsyncClient(timeout=2.5) if live_enabled else None
         try:
             while True:
                 candidates = await _find_candidate_routes(limit * 3)
@@ -163,9 +161,7 @@ class Command(BaseCommand):
                             trade_size_lamports=trade_size_lamports,
                         )
                     except (httpx.HTTPError, ValueError) as exc:
-                        self.stderr.write(
-                            f"Skipping route after quote failure: {exc}"
-                        )
+                        self.stderr.write(f"Skipping route after quote failure: {exc}")
                         continue
                     routes.append(route)
                 routes.sort(
