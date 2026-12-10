@@ -1,6 +1,7 @@
 import asyncio
 import os
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -8,7 +9,9 @@ import httpx
 from dotenv import load_dotenv
 from solders.pubkey import Pubkey
 
-from arbitrage.services.dex_builders import SwapHop
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from services.dex_builders import SwapHop
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
