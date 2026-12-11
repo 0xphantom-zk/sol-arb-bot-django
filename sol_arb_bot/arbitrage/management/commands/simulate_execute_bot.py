@@ -22,11 +22,11 @@ from arbitrage.services.simulate_execute import simulate_arb_route
 def _find_candidate_routes(limit: int) -> list[dict[str, Any]]:
     routes = find_two_hop_routes(limit=limit) + find_three_hop_routes(limit=limit)
     routes.sort(key=lambda route: route.get("difference", 0), reverse=True)
-    return routes[:limit]
+    return [route for route in routes if route.get("difference") > 0]
 
 
 def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
-    
+
     swap_hops = route.get("swap_hops")
     if not isinstance(swap_hops, list) or not swap_hops:
         raise CommandError(
@@ -151,7 +151,7 @@ class Command(BaseCommand):
         execution_http_client = httpx.AsyncClient(timeout=2.5) if live_enabled else None
         try:
             while True:
-                routes = await _find_candidate_routes(limit * 3)
+                routes = await _find_candidate_routes(limit * 10)
                 # routes = []
                 # for candidate in candidates:
                 #     try:
@@ -169,7 +169,7 @@ class Command(BaseCommand):
                 #     key=lambda route: route["difference"],
                 #     reverse=True,
                 # )
-                routes = routes[:limit]
+                # routes = routes[:limit]
                 if not routes:
                     self.stdout.write("No candidate routes found.")
                 else:
