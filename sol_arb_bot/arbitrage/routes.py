@@ -65,7 +65,7 @@ def get_net_pool_rate(pool, from_mint, to_mint):
     fee_bps = float(pool.fee_bps or 0)
     fee_fraction = fee_bps / 100
 
-    return gross_rate * (1.0 - fee_fraction)
+    return gross_rate * (1.0 - fee_fraction - 0.005)
 
 
 def find_two_hop_routes(limit=100):

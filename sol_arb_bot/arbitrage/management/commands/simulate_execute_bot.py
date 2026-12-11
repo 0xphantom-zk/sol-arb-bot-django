@@ -26,6 +26,7 @@ def _find_candidate_routes(limit: int) -> list[dict[str, Any]]:
 
 
 def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
+    
     swap_hops = route.get("swap_hops")
     if not isinstance(swap_hops, list) or not swap_hops:
         raise CommandError(
@@ -150,24 +151,24 @@ class Command(BaseCommand):
         execution_http_client = httpx.AsyncClient(timeout=2.5) if live_enabled else None
         try:
             while True:
-                candidates = await _find_candidate_routes(limit * 3)
-                routes = []
-                for candidate in candidates:
-                    try:
-                        route = await quote_route(
-                            candidate,
-                            http_client=quote_http_client,
-                            quote_service_url=quote_service_url,
-                            trade_size_lamports=trade_size_lamports,
-                        )
-                    except (httpx.HTTPError, ValueError) as exc:
-                        self.stderr.write(f"Skipping route after quote failure: {exc}")
-                        continue
-                    routes.append(route)
-                routes.sort(
-                    key=lambda route: route["difference"],
-                    reverse=True,
-                )
+                routes = await _find_candidate_routes(limit * 3)
+                # routes = []
+                # for candidate in candidates:
+                #     try:
+                #         route = await quote_route(
+                #             candidate,
+                #             http_client=quote_http_client,
+                #             quote_service_url=quote_service_url,
+                #             trade_size_lamports=trade_size_lamports,
+                #         )
+                #     except (httpx.HTTPError, ValueError) as exc:
+                #         self.stderr.write(f"Skipping route after quote failure: {exc}")
+                #         continue
+                #     routes.append(route)
+                # routes.sort(
+                #     key=lambda route: route["difference"],
+                #     reverse=True,
+                # )
                 routes = routes[:limit]
                 if not routes:
                     self.stdout.write("No candidate routes found.")

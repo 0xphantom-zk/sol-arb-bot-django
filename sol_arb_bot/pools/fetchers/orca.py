@@ -27,6 +27,9 @@ class OrcaFetcher(BaseDexFetcher):
         results = []
         for item in payload.get("data", []):
             dex_type = "orca"  # Assuming all items are from Orca, adjust if needed
+            pooltype = item.get("poolType", "").lower()
+            if pooltype != "whirlpool":
+                continue  # Skip non-whirlpool pools
             tok_a = item.get("tokenA", {})
             tok_b = item.get("tokenB", {})
             stats_24h = item.get("stats", {}).get("24h", {})
