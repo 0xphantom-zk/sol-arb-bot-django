@@ -1,4 +1,3 @@
-import asyncio
 import os
 import random
 import sys
@@ -25,17 +24,17 @@ MIN_INTERVAL = 0.12
 _last_call_time = 0.0
 
 
-async def _respect_rate_limit():
+def _respect_rate_limit():
     """Ensure calls do not exceed Helius Free's 10 req/s."""
     global _last_call_time
     now = time.monotonic()
     elapsed = now - _last_call_time
     if elapsed < MIN_INTERVAL:
-        await asyncio.sleep(MIN_INTERVAL - elapsed)
+        time.sleep(MIN_INTERVAL - elapsed)
     _last_call_time = time.monotonic()
 
 
-async def get_quote(
+def get_quote(
     dex,
     pool_address,
     quoted_amount_in,
@@ -49,17 +48,17 @@ async def get_quote(
         raise RuntimeError("DJANGO_API_KEY is not configured")
 
     for attempt in range(1, max_retries + 1):
-        await _respect_rate_limit()
+        _respect_rate_limit()
 
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(
                     f"{BASE_URL}/api/v1/quote",
                     headers={"x-api-key": api_key},
                     json={
                         "dex": dex,
                         "pool_address": pool_address,
-                        "quoted_amount_in": quoted_amount_in,
+                        "quoted_amount_in": str(round(quoted_amount_in)),
                         "mint_in": mint_in,
                         "mint_out": mint_out,
                         "slippage_bps": slippage_bps,
@@ -77,7 +76,7 @@ async def get_quote(
                     print(
                         f"Rate limited (429), waiting {wait:.2f}s, attempt {attempt}/{max_retries}"
                     )
-                    await asyncio.sleep(wait)
+                    time.sleep(wait)
                     continue
 
                 response.raise_for_status()
@@ -95,7 +94,7 @@ async def get_quote(
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429 and attempt < max_retries:
                 wait = (2 ** (attempt - 1)) * (0.75 + random.random() * 0.5)
-                await asyncio.sleep(wait)
+                time.sleep(wait)
                 continue
             raise RuntimeError(
                 f"HTTP {exc.response.status_code}: {exc.response.text}"
@@ -106,15 +105,13 @@ async def get_quote(
     raise RuntimeError(f"Max retries ({max_retries}) exceeded due to rate limiting")
 
 
-if __name__ == "__main__":
-    result = asyncio.run(
-        get_quote(
-            dex="raydium_amm_v4",
-            pool_address="5EgCcjkuE42YyTZY4QG8qTioUwNh6agTvJuNRyEqcqV1",
-            quoted_amount_in="1000000",
-            mint_in="9Ttyez3xiruyj6cqaR495hbBkJU6SUWdV6AmQ9MvbyyS",
-            mint_out="So11111111111111111111111111111111111111112",
-            slippage_bps=50,
-        )
-    )
-    print(result)
+# if __name__ == "__main__":
+#     result = get_quote(
+#         dex="orca",
+#         pool_address="BM1KpngQa9efH9k6cDvRGatGqE95xbZdLKJHdFKcmBMC",
+#         quoted_amount_in=1000000,
+#         mint_in="taoC6xyv2v8tDLcev4uaGUgV4vdQsWJrGft2kcBRrBY",
+#         mint_out="So11111111111111111111111111111111111111112",
+#         slippage_bps=50,
+#     )
+#     print(result)

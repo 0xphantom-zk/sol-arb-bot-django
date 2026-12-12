@@ -35,3 +35,5 @@ db.sqlite3-journal
 
 # OS files
 .DS_Store
+
+wallet.json

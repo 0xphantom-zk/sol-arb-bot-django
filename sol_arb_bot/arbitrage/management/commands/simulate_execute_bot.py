@@ -1,6 +1,7 @@
 import asyncio
 import os
 from typing import Any
+import time
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -10,12 +11,12 @@ from dotenv import load_dotenv
 from arbitrage.services.dex_builders import SwapHop
 from arbitrage.services.init_setup import prepare_simulation_params
 from arbitrage.services.jito_bundle import evaluate_and_execute_route
-from arbitrage.services.routes import (
+from arbitrage.routes import (
     find_three_hop_routes,
     find_two_hop_routes,
-    quote_route,
 )
 from arbitrage.services.simulate_execute import simulate_arb_route
+from arbitrage.quote_accounts.examples.get_swaphop import get_quote
 
 
 @sync_to_async
@@ -27,12 +28,67 @@ def _find_candidate_routes(limit: int) -> list[dict[str, Any]]:
 
 def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
 
-    swap_hops = route.get("swap_hops")
-    if not isinstance(swap_hops, list) or not swap_hops:
-        raise CommandError(
-            "Route data is missing a non-empty 'swap_hops' list. "
-            "Update the route finder to provide quoted amounts and DEX pool_accounts."
+    swap_hops = []
+    if route.get("hops") == 2:
+
+        first_pool = route.get("pools")[0]
+        second_pool = route.get("pools")[1]
+
+        first_swap_hops = get_quote(
+            first_pool.dex_type,
+            first_pool.pool_address,
+            route.get("start_amount") * 10**9,  # Convert SOL to lamports
+            route.get("start_mint"),
+            route.get("middle_mint"),
+            slippage_bps=50,
         )
+        second_swap_hops = get_quote(
+            second_pool.dex_type,
+            second_pool.pool_address,
+            first_swap_hops.quoted_amount_out,
+            route.get("middle_mint"),
+            route.get("end_mint"),
+            slippage_bps=50,
+        )
+        profit = second_swap_hops.quoted_amount_out - route.get("start_amount") * 10**9
+        if profit <= 0:
+            return []
+        swap_hops = [first_swap_hops, second_swap_hops]
+    elif route.get("hops") == 3:
+
+        first_pool = route.get("pools")[0]
+        second_pool = route.get("pools")[1]
+        third_pool = route.get("pools")[2]
+
+        first_swap_hops = get_quote(
+            first_pool.dex_type,
+            first_pool.pool_address,
+            route.get("start_amount") * 10**9,  # Convert SOL to lamports
+            route.get("start_mint"),
+            route.get("middle_mint"),
+            slippage_bps=50,
+        )
+        second_swap_hops = get_quote(
+            second_pool.dex_type,
+            second_pool.pool_address,
+            first_swap_hops.quoted_amount_out,
+            route.get("middle_mint"),
+            route.get("middle_2_mint"),
+            slippage_bps=50,
+        )
+        third_swap_hops = get_quote(
+            third_pool.dex_type,
+            third_pool.pool_address,
+            second_swap_hops.quoted_amount_out,
+            route.get("middle_2_mint"),
+            route.get("end_mint"),
+            slippage_bps=50,
+        )
+        profit = third_swap_hops.quoted_amount_out - route.get("start_amount") * 10**9
+        if profit <= 0:
+            return []
+        swap_hops = [first_swap_hops, second_swap_hops, third_swap_hops]
+
     if not all(isinstance(hop, SwapHop) for hop in swap_hops):
         raise CommandError(
             "Each route's 'swap_hops' value must contain dex_builders.SwapHop objects."
@@ -152,29 +208,14 @@ class Command(BaseCommand):
         try:
             while True:
                 routes = await _find_candidate_routes(limit * 10)
-                # routes = []
-                # for candidate in candidates:
-                #     try:
-                #         route = await quote_route(
-                #             candidate,
-                #             http_client=quote_http_client,
-                #             quote_service_url=quote_service_url,
-                #             trade_size_lamports=trade_size_lamports,
-                #         )
-                #     except (httpx.HTTPError, ValueError) as exc:
-                #         self.stderr.write(f"Skipping route after quote failure: {exc}")
-                #         continue
-                #     routes.append(route)
-                # routes.sort(
-                #     key=lambda route: route["difference"],
-                #     reverse=True,
-                # )
-                # routes = routes[:limit]
                 if not routes:
                     self.stdout.write("No candidate routes found.")
                 else:
                     for index, route in enumerate(routes, start=1):
-                        swap_hops = _route_swap_hops(route)
+                        swap_hops = await sync_to_async(_route_swap_hops)(route)
+                        if swap_hops == []:
+                            self.stdout.write("loss profit so update...\n")
+                            continue
                         params = await prepare_simulation_params(
                             rpc_url=rpc_url,
                             private_key_base58=private_key,

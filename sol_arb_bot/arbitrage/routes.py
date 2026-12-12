@@ -17,6 +17,7 @@ load_dotenv()
 MIN_TVL = float(os.getenv("MIN_TVL", 5000))
 MIN_VOLUME_24H = float(os.getenv("MIN_VOLUME_24H", 0))
 SOL_MINT = os.getenv("WSOL_MINT", "So11111111111111111111111111111111111111112")
+START_AMOUNT = float(os.getenv("START_AMOUNT", 1.0))
 
 
 def build_graph():
@@ -71,7 +72,7 @@ def get_net_pool_rate(pool, from_mint, to_mint):
 def find_two_hop_routes(limit=100):
     graph = build_graph()
     routes = []
-    start_amount = 1.0
+    start_amount = START_AMOUNT
 
     for middle_mint, first_pool in graph.get(SOL_MINT, []):
         first_rate = get_net_pool_rate(
@@ -126,7 +127,7 @@ def find_two_hop_routes(limit=100):
 def find_three_hop_routes(limit=100):
     graph = build_graph()
     routes = []
-    start_amount = 1.0
+    start_amount = START_AMOUNT
 
     for middle_1, first_pool in graph.get(SOL_MINT, []):
         first_rate = get_net_pool_rate(

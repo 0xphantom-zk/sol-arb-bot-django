@@ -1,30 +1,35 @@
 {
-    "version": "0.2.0",
-    "configurations": [
-        {
-            "name": "Django: Run Server",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "${workspaceFolder}/sol_arb_bot/manage.py",
-            "cwd": "${workspaceFolder}/sol_arb_bot",
-            "args": [
-                "runserver",
-                "--noreload"
-            ],
-            "django": true,
-            "justMyCode": true
-        },
-        {
-            "name": "Django: Debug sync_pools",
-            "type": "debugpy",
-            "request": "launch",
-            "program": "${workspaceFolder}/sol_arb_bot/manage.py",
-            "cwd": "${workspaceFolder}/sol_arb_bot",
-            "args": [
-                "sync_pools"
-            ],
-            "django": true,
-            "justMyCode": true
-        }
-    ]
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Django: Run Server",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/sol_arb_bot/manage.py",
+      "cwd": "${workspaceFolder}/sol_arb_bot",
+      "args": ["runserver", "--noreload"],
+      "django": true,
+      "justMyCode": true
+    },
+    {
+      "name": "Django: Debug sync_pools",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/sol_arb_bot/manage.py",
+      "cwd": "${workspaceFolder}/sol_arb_bot",
+      "args": ["sync_pools"],
+      "django": true,
+      "justMyCode": true
+    },
+    {
+      "name": "Django: Debug simulate_execute_bot",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/sol_arb_bot/manage.py",
+      "cwd": "${workspaceFolder}/sol_arb_bot",
+      "args": ["simulate_execute_bot"],
+      "django": true,
+      "justMyCode": true
+    }
+  ]
 }
