@@ -3,9 +3,20 @@ from django.shortcuts import render
 from .models import LiquidityPool
 
 
+DEFAULT_PRICE_DECIMALS = 15
+MAX_PRICE_DECIMALS = 20
+
+
 def index(request):
     selected_dex = request.GET.get("dex", "ALL").upper()
     query = request.GET.get("q", "").strip()
+    try:
+        price_decimals = int(
+            request.GET.get("price_decimals", DEFAULT_PRICE_DECIMALS)
+        )
+    except (TypeError, ValueError):
+        price_decimals = DEFAULT_PRICE_DECIMALS
+    price_decimals = max(0, min(price_decimals, MAX_PRICE_DECIMALS))
 
     pools = LiquidityPool.objects.all().order_by(
         "-volume_24h"
@@ -27,5 +38,6 @@ def index(request):
             "available_dexs": available_dexs,
             "selected_dex": selected_dex,
             "query": query,
+            "price_decimals": price_decimals,
         },
     )

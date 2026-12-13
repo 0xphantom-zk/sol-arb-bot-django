@@ -116,3 +116,19 @@ class PoolIndexDexTypeTests(TestCase):
 
         self.assertContains(response, "DEX Type")
         self.assertContains(response, "raydium_clmm")
+
+    def test_price_decimal_control_displays_small_prices_at_selected_precision(self):
+        LiquidityPool.objects.create(
+            dex="RAYDIUM",
+            dex_type="raydium_clmm",
+            pool_address="pool-2",
+            pair_name="TOKEN/USDC",
+            token_a_mint="mint-a",
+            token_b_mint="mint-b",
+            price=0.0000004,
+        )
+
+        response = self.client.get("/pools/?price_decimals=10")
+
+        self.assertContains(response, "0.0000004000")
+        self.assertContains(response, 'value="10"')

@@ -5,8 +5,8 @@ from typing import Any
 from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Confirmed
 from solders.address_lookup_table_account import (
-    ADDRESS_LOOKUP_TABLE_ID,
     AddressLookupTableAccount,
+    ID as ADDRESS_LOOKUP_TABLE_ID,
     derive_lookup_table_address,
 )
 from solders.compute_budget import (

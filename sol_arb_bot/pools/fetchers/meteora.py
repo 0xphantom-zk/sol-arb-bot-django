@@ -66,7 +66,7 @@ class MeteoraFetcher(BaseDexFetcher):
                 f"Meteora active bin price lookup for {item.get('address')} "
                 f"took {elapsed:.3f} seconds"
             )
-            price = str(float(total_price["active_bin_price_per_lamport"]) / 1)
+            price = str(float(total_price["active_bin_price"]))
 
             tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
             if (

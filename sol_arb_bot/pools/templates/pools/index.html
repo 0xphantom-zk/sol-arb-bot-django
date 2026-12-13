@@ -19,15 +19,17 @@
 
     <div class="bar">
         <div class="filters">
-            <a href="?dex=ALL&q={{ query }}" class="{% if selected_dex == 'ALL' %}active{% endif %}">ALL</a>
+            <a href="?dex=ALL&q={{ query }}&price_decimals={{ price_decimals }}" class="{% if selected_dex == 'ALL' %}active{% endif %}">ALL</a>
             {% for dex in available_dexs %}
-                <a href="?dex={{ dex }}&q={{ query }}" class="{% if selected_dex == dex %}active{% endif %}">{{ dex }}</a>
+                <a href="?dex={{ dex }}&q={{ query }}&price_decimals={{ price_decimals }}" class="{% if selected_dex == dex %}active{% endif %}">{{ dex }}</a>
             {% endfor %}
         </div>
 
         <form method="get">
             <input type="hidden" name="dex" value="{{ selected_dex }}">
             <input type="text" name="q" placeholder="Search token (e.g. SOL)..." value="{{ query }}">
+            <label for="price-decimals">Price decimals:</label>
+            <input id="price-decimals" type="number" name="price_decimals" min="0" max="20" step="1" value="{{ price_decimals }}">
             <button type="submit">Filter</button>
         </form>
     </div>
@@ -52,7 +54,7 @@
                 <td><strong>{{ pool.dex }}</strong></td>
                 <td>{{ pool.dex_type|default:"Unknown" }}</td>
                 <td>{{ pool.pair_name }}</td>
-                <td>{{ pool.price|floatformat:6 }}</td>
+                <td>{{ pool.price|floatformat:price_decimals }}</td>
                 <td>${{ pool.tvl|floatformat:2 }}</td>
                 <td>${{ pool.volume_24h|floatformat:2 }}</td>
                 <td>{{ pool.fee_bps }}</td>
