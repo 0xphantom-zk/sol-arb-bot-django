@@ -55,5 +55,5 @@ class Command(BaseCommand):
                 finally:
                     fetcher.close()
 
-            self.stdout.write("Waiting 30 seconds before next fetch...\n")
-            time.sleep(30)
+            self.stdout.write("Waiting 3 seconds before next fetch...\n")
+            time.sleep(3)

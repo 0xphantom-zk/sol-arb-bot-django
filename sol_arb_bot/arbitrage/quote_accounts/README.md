@@ -43,6 +43,23 @@ Body:
 
 Amounts are raw integer token units, represented as decimal strings.
 
+`POST /api/v1/meteora/active-bin-price`
+
+Header:
+`x-api-key: <DJANGO_API_KEY>`
+
+Body:
+
+```json
+{
+  "pool_info": {
+    "pool_address": "METEORA_DLMM_POOL_ADDRESS"
+  }
+}
+```
+
+Returns the active bin ID, its token-decimal-adjusted price, the raw price per lamport, and the observed RPC slot. Run the Python example with a Meteora DLMM pool address: `python examples/get_meteora_active_bin_price.py <METEORA_DLMM_POOL_ADDRESS>`.
+
 ## Important operational notes
 
 1. Quotes are point-in-time estimates. The returned slot is a freshness indicator, not a guarantee that the pool will remain unchanged.

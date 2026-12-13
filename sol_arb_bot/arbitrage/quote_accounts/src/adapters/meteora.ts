@@ -14,6 +14,33 @@ const meteoraSdk = require("@meteora-ag/dlmm") as {
   };
 };
 
+export interface MeteoraPoolInfo {
+  pool_address: string;
+}
+
+export async function get_meteora_active_bin_price(pool_info: MeteoraPoolInfo) {
+  const poolKey = new PublicKey(pool_info.pool_address);
+  const createPool = meteoraSdk.create ?? meteoraSdk.default?.create;
+  if (!createPool) throw new Error("Installed Meteora SDK does not expose DLMM.create");
+  const pool: any = await createPool(connection, poolKey, {
+    cluster: env.NETWORK
+  });
+
+  await pool.refetchStates?.();
+  const activeBin = await pool.getActiveBin();
+  const activeBinPrice = pool.fromPricePerLamport(Number(activeBin.price));
+
+  return {
+    success: true as const,
+    dex: "meteora" as const,
+    pool_address: poolKey.toBase58(),
+    active_bin_id: activeBin.binId,
+    active_bin_price: activeBinPrice,
+    active_bin_price_per_lamport: activeBin.price,
+    slot: await rpcSlot()
+  };
+}
+
 export class MeteoraAdapter implements DexAdapter {
   async quote(req: QuoteRequest) {
     const poolKey = new PublicKey(req.pool_address);

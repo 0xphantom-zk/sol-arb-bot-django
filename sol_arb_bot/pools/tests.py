@@ -2,9 +2,42 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase
 
+from .fetchers.meteora import MeteoraFetcher
 from .fetchers.orca import OrcaFetcher
 from .fetchers.raydium import RaydiumFetcher, normalize_raydium_dex
 from .models import LiquidityPool
+
+
+class MeteoraFetcherTests(SimpleTestCase):
+    def test_skips_pool_after_price_lookup_timeout_and_continues(self):
+        fetcher = MeteoraFetcher()
+        item = {
+            "address": "pool-address",
+            "token_x": {"symbol": "SOL", "address": "mint-x"},
+            "token_y": {"symbol": "USDC", "address": "mint-y"},
+            "pool_config": {},
+            "token_x_amount": "1",
+            "token_y_amount": "1",
+            "volume": {"24h": 100},
+            "tvl": 10000,
+        }
+
+        with (
+            patch.object(fetcher, "get_json", return_value={"data": [item, item]}),
+            patch("pools.fetchers.meteora.min_tvl", 0),
+            patch("pools.fetchers.meteora.min_volume_24h", 0),
+            patch(
+                "pools.fetchers.meteora.get_meteora_active_bin_price",
+                side_effect=[
+                    TimeoutError("request timed out"),
+                    {"active_bin_price_per_lamport": "1.25"},
+                ],
+            ),
+        ):
+            pools = fetcher.fetch_pools()
+
+        self.assertEqual(len(pools), 1)
+        self.assertEqual(pools[0]["price"], "1.25")
 
 
 class OrcaFetcherTests(SimpleTestCase):

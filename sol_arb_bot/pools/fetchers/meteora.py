@@ -1,4 +1,5 @@
 import os
+import time
 from decimal import Decimal, localcontext
 
 from dotenv import load_dotenv
@@ -8,6 +9,9 @@ from .base import BaseDexFetcher, register_dex
 load_dotenv()  # Load environment variables from .env file
 min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default
 min_volume_24h = float(os.getenv("MIN_VOLUME_24H", 0))  # Default
+from arbitrage.quote_accounts.examples.get_meteora_active_bin_price import (
+    get_meteora_active_bin_price,
+)
 
 
 @register_dex("METEORA")
@@ -38,7 +42,7 @@ class MeteoraFetcher(BaseDexFetcher):
             token_a = item.get("token_x", {})
             token_b = item.get("token_y", {})
             poolconfig = item.get("pool_config", {})
-            fee_bps = poolconfig.get("base_fee_pct", 0.25) + poolconfig.get(
+            fee_bps = poolconfig.get("base_fee_pct", 0) + poolconfig.get(
                 "dynamic_fee_pct", 0
             )
             amount_x = Decimal(str(item.get("token_x_amount", "0")))
@@ -47,7 +51,22 @@ class MeteoraFetcher(BaseDexFetcher):
             if amount_x == 0 or amount_y == 0:
                 continue  # Avoid division by zero
 
-            price = float(token_a.get("price", 0.0) / token_b.get("price", 1.0))
+            started_at = time.perf_counter()
+            try:
+                total_price = get_meteora_active_bin_price(item.get("address"))
+            except TimeoutError:
+                elapsed = time.perf_counter() - started_at
+                print(
+                    f"Meteora active bin price lookup for {item.get('address')} "
+                    f"timed out after {elapsed:.3f} seconds; skipping pool"
+                )
+                continue
+            elapsed = time.perf_counter() - started_at
+            print(
+                f"Meteora active bin price lookup for {item.get('address')} "
+                f"took {elapsed:.3f} seconds"
+            )
+            price = str(float(total_price["active_bin_price_per_lamport"]) / 1)
 
             tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
             if (

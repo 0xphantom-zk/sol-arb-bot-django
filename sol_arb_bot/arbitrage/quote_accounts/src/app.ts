@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { PublicKey } from "@solana/web3.js";
 import { adapters } from "./adapters/index.js";
+import { get_meteora_active_bin_price } from "./adapters/meteora.js";
 import { env, corsOrigins } from "./config.js";
 import { connection, rpcSlot } from "./solana.js";
 import { QuoteRequest } from "./types.js";
@@ -96,6 +97,37 @@ app.post("/api/v1/quote", auth, async (req, res) => {
     res.status(status).json({ success: false, dex: request.dex, error: message });
   } finally {
     if (timer) clearTimeout(timer);
+  }
+});
+
+app.post("/api/v1/meteora/active-bin-price", auth, async (req, res) => {
+  const parsed = z.object({
+    pool_info: z.object({
+      pool_address: z.string()
+    })
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ success: false, error: "Invalid request", details: parsed.error.flatten() });
+    return;
+  }
+
+  const poolAddress = parsed.data.pool_info.pool_address;
+  if (typeof poolAddress !== "string") {
+    res.status(400).json({ success: false, error: "Invalid request", details: "pool_address is required" });
+    return;
+  }
+
+  try {
+    new PublicKey(poolAddress);
+  } catch {
+    res.status(400).json({ success: false, error: "Invalid Solana public key" });
+    return;
+  }
+
+  try {
+    res.json(await get_meteora_active_bin_price({ pool_address: poolAddress }));
+  } catch (e: any) {
+    res.status(422).json({ success: false, dex: "meteora", error: e?.message ?? "Unknown price error" });
   }
 });
 
