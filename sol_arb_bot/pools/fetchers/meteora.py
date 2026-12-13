@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal, localcontext
 
 from dotenv import load_dotenv
 
@@ -40,6 +41,14 @@ class MeteoraFetcher(BaseDexFetcher):
             fee_bps = poolconfig.get("base_fee_pct", 0.25) + poolconfig.get(
                 "dynamic_fee_pct", 0
             )
+            amount_x = Decimal(str(item.get("token_x_amount", "0")))
+            amount_y = Decimal(str(item.get("token_y_amount", "0")))
+
+            if amount_x == 0 or amount_y == 0:
+                continue  # Avoid division by zero
+
+            price = float(token_a.get("price", 0.0) / token_b.get("price", 1.0))
+
             tvl = float(item.get("tvl") or item.get("liquidity") or 0.0)
             if (
                 tvl < min_tvl or vol_24h < min_volume_24h
@@ -53,7 +62,7 @@ class MeteoraFetcher(BaseDexFetcher):
                     "pair_name": f"{token_a.get('symbol', '?')}/{token_b.get('symbol', '?')}",
                     "token_a_mint": token_a.get("address", ""),
                     "token_b_mint": token_b.get("address", ""),
-                    "price": float(item.get("current_price") or 0.0),
+                    "price": price,
                     "tvl": tvl,
                     "volume_24h": float(vol_24h or 0.0),
                     "fee_bps": (float(fee_bps)) if fee_bps is not None else 0,

@@ -1,5 +1,6 @@
 import _osx_support
 import os
+from decimal import Decimal, localcontext
 
 from dotenv import load_dotenv
 
@@ -34,6 +35,9 @@ class OrcaFetcher(BaseDexFetcher):
             tok_b = item.get("tokenB", {})
             stats_24h = item.get("stats", {}).get("24h", {})
             tvl = float(item.get("tvlUsdc") or item.get("tvl") or 0.0)
+            price = float(item.get("price") or 0.0)
+            if price == 0.0:
+                continue  # Skip pools with zero price to avoid division by zero
             volume_24h = float(stats_24h.get("volume") or 0.0)
             if (
                 tvl < min_tvl or volume_24h < min_volume_24h
@@ -47,10 +51,10 @@ class OrcaFetcher(BaseDexFetcher):
                     "pair_name": f"{tok_a.get('symbol', '?')}/{tok_b.get('symbol', '?')}",
                     "token_a_mint": tok_a.get("address", ""),
                     "token_b_mint": tok_b.get("address", ""),
-                    "price": float(item.get("price") or 0.0),
+                    "price": price,
                     "tvl": tvl,
                     "volume_24h": volume_24h,
-                    "fee_bps": (item.get("feeRate")) / 10000,
+                    "fee_bps": float(item.get("feeRate")) / 10000,
                 }
             )
         return results

@@ -1,8 +1,11 @@
+import logging
 import os
 
 from dotenv import load_dotenv
 
 from .base import BaseDexFetcher, register_dex
+
+logger = logging.getLogger(__name__)
 
 load_dotenv()  # Load environment variables from .env file
 min_tvl = float(os.getenv("MIN_TVL", 5000))  # Default
@@ -35,6 +38,12 @@ class RaydiumFetcher(BaseDexFetcher):
                 dex_type = normalize_raydium_dex(pooltype)
                 if dex_type is None:
                     continue
+                fee_rate = _read_float(item, "feeRate")
+                if fee_rate is None:
+                    continue
+                price = _read_float(item, "price")
+                if price is None:
+                    continue
                 if (
                     tvl < min_tvl or volume_24h < min_volume_24h
                 ):  # Filter out pools with TVL less than $5,000 and 24h volume less than $0
@@ -47,13 +56,25 @@ class RaydiumFetcher(BaseDexFetcher):
                         "pair_name": f"{mint_a.get('symbol', '?')}/{mint_b.get('symbol', '?')}",
                         "token_a_mint": mint_a.get("address", ""),
                         "token_b_mint": mint_b.get("address", ""),
-                        "price": float(item.get("price") or 0.0),
+                        "price": price,
                         "tvl": tvl,
                         "volume_24h": volume_24h,
-                        "fee_bps": (float(item.get("feeRate")) * 100),
+                        "fee_bps": fee_rate * 100,
                     }
                 )
         return results
+
+
+def _read_float(item, field):
+    try:
+        return float(item.get(field))
+    except (TypeError, ValueError):
+        logger.warning(
+            "Skipping Raydium pool %s: %s is missing or invalid",
+            item.get("id", "<unknown>"),
+            field,
+        )
+        return None
 
 
 def normalize_raydium_dex(pooltype: list[str]) -> str | None:
