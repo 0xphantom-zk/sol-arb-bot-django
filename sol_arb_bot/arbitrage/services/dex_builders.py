@@ -1,3 +1,5 @@
+import base64
+import binascii
 import struct
 from dataclasses import dataclass
 
@@ -39,6 +41,21 @@ class SwapHop:
     pool_accounts: dict  # Pre-fetched vaults, tick/bin arrays, oracles, or configs
 
 
+def _pubkey(value, field: str) -> Pubkey:
+    if isinstance(value, Pubkey):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a Solana public key string.")
+    try:
+        return Pubkey.from_string(value)
+    except ValueError as exc:
+        raise ValueError(f"{field} is not a valid Solana public key.") from exc
+
+
+def _pool_account(pool_accounts: dict, key: str) -> Pubkey:
+    return _pubkey(pool_accounts[key], f"pool_accounts.{key}")
+
+
 def normalize_raydium_dex(pooltype: list[str]) -> str:
     """Maps Raydium API `pooltype` list to the internal SwapHop.dex identifier."""
     types = set(pooltype)
@@ -66,38 +83,60 @@ def build_meteora_dlmm_swap_ix(
     metas = [
         AccountMeta(hop.pool_address, is_signer=False, is_writable=True),
         AccountMeta(
-            p["bin_array_bitmap_ext"],
+            _pool_account(p, "bin_array_bitmap_ext"),
             is_signer=False,
-            is_writable=False,
+            is_writable=p.get("bin_array_bitmap_ext_writable", True),
         ),
-        AccountMeta(p["reserve_x"], is_signer=False, is_writable=True),
-        AccountMeta(p["reserve_y"], is_signer=False, is_writable=True),
+        AccountMeta(_pool_account(p, "reserve_x"), is_signer=False, is_writable=True),
+        AccountMeta(_pool_account(p, "reserve_y"), is_signer=False, is_writable=True),
         AccountMeta(user_token_in, is_signer=False, is_writable=True),
         AccountMeta(user_token_out, is_signer=False, is_writable=True),
-        AccountMeta(p["token_x_mint"], is_signer=False, is_writable=False),
-        AccountMeta(p["token_y_mint"], is_signer=False, is_writable=False),
-        AccountMeta(p["oracle"], is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "token_x_mint"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "token_y_mint"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(_pool_account(p, "oracle"), is_signer=False, is_writable=True),
         # Anchor optional accounts must retain their positional slot. The program
         # ID is the standard sentinel when no host-fee account is supplied.
         AccountMeta(
-            p.get("host_fee_in") or METEORA_DLMM_PROGRAM_ID,
+            _pubkey(
+                p.get("host_fee_in") or METEORA_DLMM_PROGRAM_ID,
+                "pool_accounts.host_fee_in",
+            ),
             is_signer=False,
             is_writable=True,
         ),
         AccountMeta(owner, is_signer=True, is_writable=False),
         AccountMeta(
-            p.get("token_x_program", TOKEN_PROGRAM_ID),
+            _pubkey(
+                p.get("token_x_program", TOKEN_PROGRAM_ID),
+                "pool_accounts.token_x_program",
+            ),
             is_signer=False,
             is_writable=False,
         ),
         AccountMeta(
-            p.get("token_y_program", TOKEN_PROGRAM_ID),
+            _pubkey(
+                p.get("token_y_program", TOKEN_PROGRAM_ID),
+                "pool_accounts.token_y_program",
+            ),
             is_signer=False,
             is_writable=False,
         ),
-        AccountMeta(p["event_authority"], is_signer=False, is_writable=False),
+        AccountMeta(
+            _pool_account(p, "event_authority"), is_signer=False, is_writable=False
+        ),
         AccountMeta(METEORA_DLMM_PROGRAM_ID, is_signer=False, is_writable=False),
-        *[AccountMeta(ba, is_signer=False, is_writable=True) for ba in p["bin_arrays"]],
+        *[
+            AccountMeta(
+                _pubkey(ba, f"pool_accounts.bin_arrays[{idx}]"),
+                is_signer=False,
+                is_writable=True,
+            )
+            for idx, ba in enumerate(p["bin_arrays"])
+        ],
     ]
     return Instruction(METEORA_DLMM_PROGRAM_ID, data, metas)
 
@@ -109,42 +148,73 @@ def build_orca_whirlpool_swap_ix(
     user_token_out: Pubkey,
     min_amount_out: int,
 ) -> Instruction:
-    """Builds swap instruction for both Orca Whirlpools and Orca Splash Pools."""
-    # Anchor discriminator for Orca Whirlpool `swap`: sha256("global:swap")[:8]
-    discriminator = bytes.fromhex("f8c69e91e17587c8")
+    """Builds the Orca swapV2 instruction returned by the quote SDK."""
     p = hop.pool_accounts
-    a_to_b = p["a_to_b"]
-    sqrt_price_limit = 4295048016 if a_to_b else 79226673515401279992447579055
+    try:
+        data = bytearray(base64.b64decode(p["swap_v2_data"], validate=True))
+    except (KeyError, binascii.Error, ValueError) as exc:
+        raise ValueError("Missing or invalid Orca swapV2 instruction data.") from exc
 
-    low = sqrt_price_limit & ((1 << 64) - 1)
-    high = sqrt_price_limit >> 64
-    data = discriminator + struct.pack(
-        "<QQQQ??",
-        hop.quoted_amount_in,
-        min_amount_out,
-        low,
-        high,
-        True,
-        a_to_b,
-    )
+    discriminator = bytes.fromhex("2b04ed0b1ac91e62")
+    if len(data) < 42 or data[:8] != discriminator:
+        raise ValueError("Orca quote must contain a valid swapV2 instruction.")
+    if int.from_bytes(data[8:16], "little") != hop.quoted_amount_in:
+        raise ValueError("Orca swapV2 data amount does not match quoted_amount_in.")
+
+    a_to_b = p["a_to_b"]
+    if data[40] != 1 or data[41] != int(a_to_b):
+        raise ValueError("Orca swapV2 data direction does not match pool_accounts.")
+    data[16:24] = min_amount_out.to_bytes(8, "little")
 
     owner_ata_a = user_token_in if a_to_b else user_token_out
     owner_ata_b = user_token_out if a_to_b else user_token_in
 
     metas = [
-        AccountMeta(TOKEN_PROGRAM_ID, is_signer=False, is_writable=False),
+        AccountMeta(
+            _pool_account(p, "token_program_a"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "token_program_b"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "memo_program"), is_signer=False, is_writable=False
+        ),
         AccountMeta(owner, is_signer=True, is_writable=False),
         AccountMeta(hop.pool_address, is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "token_mint_a"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "token_mint_b"), is_signer=False, is_writable=False
+        ),
         AccountMeta(owner_ata_a, is_signer=False, is_writable=True),
-        AccountMeta(p["token_vault_a"], is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "token_vault_a"), is_signer=False, is_writable=True
+        ),
         AccountMeta(owner_ata_b, is_signer=False, is_writable=True),
-        AccountMeta(p["token_vault_b"], is_signer=False, is_writable=True),
-        AccountMeta(p["tick_array_0"], is_signer=False, is_writable=True),
-        AccountMeta(p["tick_array_1"], is_signer=False, is_writable=True),
-        AccountMeta(p["tick_array_2"], is_signer=False, is_writable=True),
-        AccountMeta(p["oracle"], is_signer=False, is_writable=False),
+        AccountMeta(
+            _pool_account(p, "token_vault_b"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "tick_array_0"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "tick_array_1"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "tick_array_2"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(_pool_account(p, "oracle"), is_signer=False, is_writable=True),
+        *[
+            AccountMeta(
+                _pubkey(tick_array, f"pool_accounts.remaining_tick_arrays[{idx}]"),
+                is_signer=False,
+                is_writable=True,
+            )
+            for idx, tick_array in enumerate(p["remaining_tick_arrays"])
+        ],
     ]
-    return Instruction(ORCA_WHIRLPOOL_PROGRAM_ID, data, metas)
+    return Instruction(ORCA_WHIRLPOOL_PROGRAM_ID, bytes(data), metas)
 
 
 def build_raydium_clmm_swap_ix(
@@ -164,22 +234,30 @@ def build_raydium_clmm_swap_ix(
 
     metas = [
         AccountMeta(owner, is_signer=True, is_writable=False),
-        AccountMeta(p["amm_config"], is_signer=False, is_writable=False),
+        AccountMeta(_pool_account(p, "amm_config"), is_signer=False, is_writable=False),
         AccountMeta(hop.pool_address, is_signer=False, is_writable=True),
         AccountMeta(user_token_in, is_signer=False, is_writable=True),
         AccountMeta(user_token_out, is_signer=False, is_writable=True),
-        AccountMeta(p["input_vault"], is_signer=False, is_writable=True),
-        AccountMeta(p["output_vault"], is_signer=False, is_writable=True),
-        AccountMeta(p["observation_state"], is_signer=False, is_writable=True),
+        AccountMeta(_pool_account(p, "input_vault"), is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "output_vault"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "observation_state"), is_signer=False, is_writable=True
+        ),
         AccountMeta(TOKEN_PROGRAM_ID, is_signer=False, is_writable=False),
-        AccountMeta(p["token_2022_program"], is_signer=False, is_writable=False),
-        AccountMeta(p["memo_program"], is_signer=False, is_writable=False),
+        AccountMeta(
+            _pool_account(p, "token_2022_program"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "memo_program"), is_signer=False, is_writable=False
+        ),
         AccountMeta(hop.mint_in, is_signer=False, is_writable=False),
         AccountMeta(hop.mint_out, is_signer=False, is_writable=False),
         *(
             [
                 AccountMeta(
-                    p["tick_array_bitmap_extension"],
+                    _pool_account(p, "tick_array_bitmap_extension"),
                     is_signer=False,
                     is_writable=True,
                 )
@@ -188,8 +266,12 @@ def build_raydium_clmm_swap_ix(
             else []
         ),
         *[
-            AccountMeta(ta, is_signer=False, is_writable=True)
-            for ta in p["tick_arrays"]
+            AccountMeta(
+                _pubkey(ta, f"pool_accounts.tick_arrays[{idx}]"),
+                is_signer=False,
+                is_writable=True,
+            )
+            for idx, ta in enumerate(p["tick_arrays"])
         ],
     ]
     return Instruction(RAYDIUM_CLMM_PROGRAM_ID, data, metas)
@@ -231,18 +313,38 @@ def build_raydium_amm_v4_swap_ix(
         AccountMeta(TOKEN_PROGRAM_ID, is_signer=False, is_writable=False),
         AccountMeta(hop.pool_address, is_signer=False, is_writable=True),
         AccountMeta(RAYDIUM_AMM_V4_AUTHORITY, is_signer=False, is_writable=False),
-        AccountMeta(p["open_orders"], is_signer=False, is_writable=True),
-        AccountMeta(p["target_orders"], is_signer=False, is_writable=True),
-        AccountMeta(p["pool_coin_token_account"], is_signer=False, is_writable=True),
-        AccountMeta(p["pool_pc_token_account"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_program"], is_signer=False, is_writable=False),
-        AccountMeta(p["serum_market"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_bids"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_asks"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_event_queue"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_coin_vault"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_pc_vault"], is_signer=False, is_writable=True),
-        AccountMeta(p["serum_vault_signer"], is_signer=False, is_writable=False),
+        AccountMeta(_pool_account(p, "open_orders"), is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "target_orders"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "pool_coin_token_account"),
+            is_signer=False,
+            is_writable=True,
+        ),
+        AccountMeta(
+            _pool_account(p, "pool_pc_token_account"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "serum_program"), is_signer=False, is_writable=False
+        ),
+        AccountMeta(
+            _pool_account(p, "serum_market"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(_pool_account(p, "serum_bids"), is_signer=False, is_writable=True),
+        AccountMeta(_pool_account(p, "serum_asks"), is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "serum_event_queue"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "serum_coin_vault"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "serum_pc_vault"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pool_account(p, "serum_vault_signer"), is_signer=False, is_writable=False
+        ),
         AccountMeta(user_token_in, is_signer=False, is_writable=True),
         AccountMeta(user_token_out, is_signer=False, is_writable=True),
         AccountMeta(owner, is_signer=True, is_writable=False),
@@ -265,25 +367,35 @@ def build_raydium_cpmm_swap_ix(
     metas = [
         AccountMeta(owner, is_signer=True, is_writable=False),
         AccountMeta(RAYDIUM_CPMM_AUTHORITY, is_signer=False, is_writable=False),
-        AccountMeta(p["amm_config"], is_signer=False, is_writable=False),
+        AccountMeta(_pool_account(p, "amm_config"), is_signer=False, is_writable=False),
         AccountMeta(hop.pool_address, is_signer=False, is_writable=True),
         AccountMeta(user_token_in, is_signer=False, is_writable=True),
         AccountMeta(user_token_out, is_signer=False, is_writable=True),
-        AccountMeta(p["input_vault"], is_signer=False, is_writable=True),
-        AccountMeta(p["output_vault"], is_signer=False, is_writable=True),
+        AccountMeta(_pool_account(p, "input_vault"), is_signer=False, is_writable=True),
         AccountMeta(
-            p.get("input_token_program", TOKEN_PROGRAM_ID),
+            _pool_account(p, "output_vault"), is_signer=False, is_writable=True
+        ),
+        AccountMeta(
+            _pubkey(
+                p.get("input_token_program", TOKEN_PROGRAM_ID),
+                "pool_accounts.input_token_program",
+            ),
             is_signer=False,
             is_writable=False,
         ),
         AccountMeta(
-            p.get("output_token_program", TOKEN_PROGRAM_ID),
+            _pubkey(
+                p.get("output_token_program", TOKEN_PROGRAM_ID),
+                "pool_accounts.output_token_program",
+            ),
             is_signer=False,
             is_writable=False,
         ),
         AccountMeta(hop.mint_in, is_signer=False, is_writable=False),
         AccountMeta(hop.mint_out, is_signer=False, is_writable=False),
-        AccountMeta(p["observation_state"], is_signer=False, is_writable=True),
+        AccountMeta(
+            _pool_account(p, "observation_state"), is_signer=False, is_writable=True
+        ),
     ]
     return Instruction(RAYDIUM_CPMM_PROGRAM_ID, data, metas)
 

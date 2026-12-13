@@ -16,7 +16,10 @@ from arbitrage.routes import (
     find_two_hop_routes,
 )
 from arbitrage.services.simulate_execute import simulate_arb_route
-from arbitrage.quote_accounts.examples.get_swaphop import get_quote
+from arbitrage.quote_accounts.examples.get_swaphop import (
+    QuoteLiquidityError,
+    get_quote,
+)
 
 
 @sync_to_async
@@ -50,7 +53,7 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
             route.get("end_mint"),
             slippage_bps=50,
         )
-        profit = second_swap_hops.quoted_amount_out - route.get("start_amount") * 10**9
+        profit = second_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
         if profit <= 0:
             return []
         swap_hops = [first_swap_hops, second_swap_hops]
@@ -84,7 +87,7 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
             route.get("end_mint"),
             slippage_bps=50,
         )
-        profit = third_swap_hops.quoted_amount_out - route.get("start_amount") * 10**9
+        profit = third_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
         if profit <= 0:
             return []
         swap_hops = [first_swap_hops, second_swap_hops, third_swap_hops]
@@ -212,7 +215,18 @@ class Command(BaseCommand):
                     self.stdout.write("No candidate routes found.")
                 else:
                     for index, route in enumerate(routes, start=1):
-                        swap_hops = await sync_to_async(_route_swap_hops)(route)
+                        try:
+                            swap_hops = await sync_to_async(_route_swap_hops)(route)
+                        except QuoteLiquidityError as exc:
+                            self.stderr.write(
+                                f"Skipping route {index}/{len(routes)}: {exc}"
+                            )
+                            continue
+                        except RuntimeError as exc:
+                            self.stderr.write(
+                                f"Skipping route {index}/{len(routes)} after quote failure: {exc}"
+                            )
+                            continue
                         if swap_hops == []:
                             self.stdout.write("loss profit so update...\n")
                             continue
@@ -224,7 +238,15 @@ class Command(BaseCommand):
                             min_final_wsol_out=1,
                         )
                         try:
-                            result = await simulate_arb_route(**params)
+                            result = await simulate_arb_route(
+                                client=params["client"],
+                                payer=params["payer"],
+                                wsol_ata=params["wsol_ata"],
+                                instructions=params["instructions"],
+                                lookup_tables=params["lookup_tables"],
+                                initial_wsol_lamports=params["initial_wsol_lamports"],
+                                mint_to_ata=params["mint_to_ata"],
+                            )
                             self.stdout.write(
                                 f"Route {index}/{len(routes)}: "
                                 f"gross_profit={result.get('gross_profit_lamports', 0)} "
@@ -258,6 +280,10 @@ class Command(BaseCommand):
                                 tip_share_bps=tip_share_bps,
                                 max_tip_lamports=max_tip_lamports,
                                 live_execution_enabled=True,
+                                ata_setup_instructions=params["ata_setup_instructions"],
+                                closeable_token_accounts=params[
+                                    "closeable_token_accounts"
+                                ],
                             )
                             self.stdout.write(
                                 f"Jito status={execution['status']}: "

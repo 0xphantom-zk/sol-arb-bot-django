@@ -24,6 +24,17 @@ MIN_INTERVAL = 0.12
 _last_call_time = 0.0
 
 
+class QuoteLiquidityError(RuntimeError):
+    def __init__(self, dex: str, pool_address: str, reason: str):
+        self.dex = dex
+        self.pool_address = pool_address
+        self.reason = reason
+        super().__init__(
+            f"{dex} pool {pool_address} has no liquidity for this swap direction: "
+            f"{reason}"
+        )
+
+
 def _respect_rate_limit():
     """Ensure calls do not exceed Helius Free's 10 req/s."""
     global _last_call_time
@@ -41,7 +52,7 @@ def get_quote(
     mint_in,
     mint_out,
     slippage_bps=50,
-    max_retries=3,
+    max_retries=2,
 ) -> SwapHop:
     api_key = os.getenv("DJANGO_API_KEY")
     if not api_key:
@@ -51,7 +62,7 @@ def get_quote(
         _respect_rate_limit()
 
         try:
-            with httpx.Client(timeout=30.0) as client:
+            with httpx.Client(timeout=3.0) as client:
                 response = client.post(
                     f"{BASE_URL}/api/v1/quote",
                     headers={"x-api-key": api_key},
@@ -69,10 +80,12 @@ def get_quote(
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After")
                     if retry_after:
-                        wait = float(retry_after)
+                        wait = min(float(retry_after), 1.0)
                     else:
-                        # Exponential backoff + jitter
-                        wait = (2 ** (attempt - 1)) * (0.75 + random.random() * 0.5)
+                        wait = min(
+                            0.5 * 2 ** (attempt - 1) + random.random() * 0.25,
+                            1.0,
+                        )
                     print(
                         f"Rate limited (429), waiting {wait:.2f}s, attempt {attempt}/{max_retries}"
                     )
@@ -93,24 +106,51 @@ def get_quote(
 
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 429 and attempt < max_retries:
-                wait = (2 ** (attempt - 1)) * (0.75 + random.random() * 0.5)
+                wait = min(
+                    0.5 * 2 ** (attempt - 1) + random.random() * 0.25,
+                    1.0,
+                )
                 time.sleep(wait)
                 continue
+            if exc.response.status_code == 422 and dex == "meteora":
+                try:
+                    error_body = exc.response.json()
+                except ValueError:
+                    error_body = {}
+                reason = (
+                    error_body.get("error") if isinstance(error_body, dict) else None
+                )
+                if isinstance(reason, str) and (
+                    "insufficient liquidity" in reason.lower()
+                    or "no executable liquidity" in reason.lower()
+                ):
+                    raise QuoteLiquidityError(
+                        dex,
+                        str(pool_address),
+                        reason,
+                    ) from exc
             raise RuntimeError(
                 f"HTTP {exc.response.status_code}: {exc.response.text}"
             ) from exc
         except httpx.RequestError as exc:
-            raise RuntimeError(f"Request failed: {exc}") from exc
+            if attempt < max_retries:
+                print(
+                    f"Request failed, retrying, attempt {attempt + 1}/{max_retries}: {exc}"
+                )
+                continue
+            raise RuntimeError(
+                f"Request failed after {max_retries} attempts: {exc}"
+            ) from exc
 
     raise RuntimeError(f"Max retries ({max_retries}) exceeded due to rate limiting")
 
 
 # if __name__ == "__main__":
 #     result = get_quote(
-#         dex="orca",
-#         pool_address="BM1KpngQa9efH9k6cDvRGatGqE95xbZdLKJHdFKcmBMC",
+#         dex="meteora",
+#         pool_address="9VdYfkjSwaWF19CZygyG5tHmUGmfF3BhPGq7Hadxg3iP",
 #         quoted_amount_in=1000000,
-#         mint_in="taoC6xyv2v8tDLcev4uaGUgV4vdQsWJrGft2kcBRrBY",
+#         mint_in="GM8EysYT8NRSsoULdeYShbRsUdhoUoiB9EN4eW3YETCH",
 #         mint_out="So11111111111111111111111111111111111111112",
 #         slippage_bps=50,
 #     )

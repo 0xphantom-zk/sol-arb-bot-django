@@ -1,4 +1,5 @@
 import { Connection, PublicKey } from "@solana/web3.js";
+import { AccountRole } from "@solana/kit";
 import { env } from "./config.js";
 
 export const connection = new Connection(env.RPC_URL, {
@@ -65,14 +66,23 @@ export function stringifyBigInts(value: any): any {
 export function metasFromInstructions(instructions: any[]) {
   const result = new Map<string, {address: string; role: string; writable: boolean; signer: boolean}>();
   for (const ix of instructions ?? []) {
-    for (const meta of ix.keys ?? []) {
-      const address = meta.pubkey?.toBase58?.() ?? String(meta.pubkey);
+    for (const meta of ix.keys ?? ix.accounts ?? []) {
+      const account = meta.pubkey ?? meta.address;
+      const address = account?.toBase58?.() ?? String(account);
       const old = result.get(address);
+      const writable =
+        meta.isWritable ??
+        (meta.role === AccountRole.WRITABLE ||
+          meta.role === AccountRole.WRITABLE_SIGNER);
+      const signer =
+        meta.isSigner ??
+        (meta.role === AccountRole.READONLY_SIGNER ||
+          meta.role === AccountRole.WRITABLE_SIGNER);
       result.set(address, {
         address,
         role: old?.role ?? "instruction_account",
-        writable: Boolean(meta.isWritable || old?.writable),
-        signer: Boolean(meta.isSigner || old?.signer)
+        writable: Boolean(writable || old?.writable),
+        signer: Boolean(signer || old?.signer)
       });
     }
   }

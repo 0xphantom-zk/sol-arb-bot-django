@@ -4,6 +4,9 @@ import { DexAdapter, QuoteRequest } from "../types.js";
 import { env } from "../config.js";
 import { responseBase } from "../utils.js";
 import { rpcSlot, stringifyBigInts, metasFromInstructions } from "../solana.js";
+import { orcaSwapV2PoolAccounts } from "./account-mappers.js";
+
+const ORCA_SWAP_V2_DISCRIMINATOR = Buffer.from("2b04ed0b1ac91e62", "hex");
 
 export class OrcaAdapter implements DexAdapter {
   async quote(req: QuoteRequest) {
@@ -30,6 +33,15 @@ export class OrcaAdapter implements DexAdapter {
       ephemeralSigner
     );
 
+    const swapInstruction = instructions.find((instruction: any) =>
+      Buffer.from(instruction?.data ?? [])
+        .subarray(0, ORCA_SWAP_V2_DISCRIMINATOR.length)
+        .equals(ORCA_SWAP_V2_DISCRIMINATOR),
+    );
+    if (!swapInstruction) {
+      throw new Error("Orca SDK did not return a swapV2 instruction");
+    }
+
     const amountOut = quote.tokenEstOut?.toString?.() ??
       quote.token_est_out?.toString?.();
     const minAmountOut = quote.tokenMinOut?.toString?.() ??
@@ -41,16 +53,19 @@ export class OrcaAdapter implements DexAdapter {
 
     const accountMetas = metasFromInstructions(instructions);
     const slot = await rpcSlot();
+    const poolAccounts = orcaSwapV2PoolAccounts(
+      req.pool_address,
+      swapInstruction,
+      address(req.mint_in),
+      address(req.mint_out),
+    );
 
     return responseBase(
       req,
       amountOut,
       minAmountOut,
       {
-        pool_state: req.pool_address,
-        tick_arrays: accountMetas
-          .filter((x: any) => /tick/i.test(x.role))
-          .map((x: any) => x.address),
+        ...poolAccounts,
         accounts_from_swap_instructions: accountMetas.map((x: any) => x.address)
       },
       accountMetas,

@@ -5,12 +5,23 @@ import { connection, rpcSlot, stringifyBigInts } from "../solana.js";
 import { env } from "../config.js";
 import { DexAdapter, QuoteRequest } from "../types.js";
 import { amountBN, minOut, responseBase } from "../utils.js";
+import { meteoraPoolAccounts } from "./account-mappers.js";
+import { quoteWithBinArrayExpansion } from "./meteora-quote.js";
 
 const require = createRequire(import.meta.url);
+const METEORA_DLMM_PROGRAM_ID = new PublicKey(
+  "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+);
 const meteoraSdk = require("@meteora-ag/dlmm") as {
   create?: (connection: Connection, poolKey: PublicKey, options: { cluster: "mainnet-beta" | "devnet" }) => Promise<any>;
+  deriveBinArrayBitmapExtension?: (lbPair: PublicKey, programId: PublicKey) => [PublicKey, number];
+  deriveEventAuthority?: (programId: PublicKey) => [PublicKey, number];
+  getTokenProgramId?: (lbPair: any) => { tokenXProgram: PublicKey; tokenYProgram: PublicKey };
   default?: {
     create?: (connection: Connection, poolKey: PublicKey, options: { cluster: "mainnet-beta" | "devnet" }) => Promise<any>;
+    deriveBinArrayBitmapExtension?: (lbPair: PublicKey, programId: PublicKey) => [PublicKey, number];
+    deriveEventAuthority?: (programId: PublicKey) => [PublicKey, number];
+    getTokenProgramId?: (lbPair: any) => { tokenXProgram: PublicKey; tokenYProgram: PublicKey };
   };
 };
 
@@ -71,32 +82,56 @@ export class MeteoraAdapter implements DexAdapter {
       throw new Error("Requested mints do not match Meteora DLMM pool");
     }
 
-    const bins = await pool.getBinArrayForSwap(
-      swapForY,
-      env.METEORA_BIN_ARRAY_COUNT
-    );
-
-    const quote = pool.swapQuote(
-      amountBN(req.quoted_amount_in),
-      swapForY,
-      new BN(req.slippage_bps),
-      bins,
-      false
-    );
+    const { bins, quote, binArrayCount, partialFill } =
+      await quoteWithBinArrayExpansion<any, any>(
+        pool,
+        swapForY,
+        amountBN(req.quoted_amount_in),
+        new BN(req.slippage_bps),
+        env.METEORA_BIN_ARRAY_COUNT,
+      );
 
     const binArrayAddresses = (quote.binArraysPubkey ?? bins.map((b: any) => b.publicKey ?? b.pubkey))
       .map((v: any) => v?.toBase58?.() ?? String(v));
 
-    const pair = pool.lbPair ?? {};
-    const accounts = {
-      pool_state: req.pool_address,
-      reserve_x: pair.reserveX?.toBase58?.() ?? null,
-      reserve_y: pair.reserveY?.toBase58?.() ?? null,
-      oracle: pair.oracle?.toBase58?.() ?? null,
-      bin_arrays: binArrayAddresses,
-      token_x_mint: x,
-      token_y_mint: y
-    };
+    const pair = pool.lbPair;
+    const deriveBitmapExtension =
+      meteoraSdk.deriveBinArrayBitmapExtension ??
+      meteoraSdk.default?.deriveBinArrayBitmapExtension;
+    const deriveEventAuthority =
+      meteoraSdk.deriveEventAuthority ?? meteoraSdk.default?.deriveEventAuthority;
+    const getTokenProgramId =
+      meteoraSdk.getTokenProgramId ?? meteoraSdk.default?.getTokenProgramId;
+    if (!deriveBitmapExtension || !deriveEventAuthority || !getTokenProgramId) {
+      throw new Error("Installed Meteora SDK is missing required account derivation helpers");
+    }
+
+    const [bitmapExtensionPda] = deriveBitmapExtension(
+      poolKey,
+      METEORA_DLMM_PROGRAM_ID,
+    );
+    const bitmapExtensionExists = Boolean(
+      await connection.getAccountInfo(bitmapExtensionPda, env.RPC_COMMITMENT),
+    );
+    const [eventAuthority] = deriveEventAuthority(METEORA_DLMM_PROGRAM_ID);
+    const tokenPrograms = getTokenProgramId(pair);
+    const accounts = meteoraPoolAccounts({
+      poolAddress: poolKey.toBase58(),
+      bitmapExtension: bitmapExtensionExists
+        ? bitmapExtensionPda.toBase58()
+        : METEORA_DLMM_PROGRAM_ID.toBase58(),
+      bitmapExtensionWritable: bitmapExtensionExists,
+      reserveX: pair.reserveX,
+      reserveY: pair.reserveY,
+      oracle: pair.oracle,
+      binArrays: binArrayAddresses,
+      mintX: x,
+      mintY: y,
+      tokenXProgram: tokenPrograms.tokenXProgram,
+      tokenYProgram: tokenPrograms.tokenYProgram,
+      eventAuthority,
+      hostFeeIn: METEORA_DLMM_PROGRAM_ID,
+    });
 
     const slot = await rpcSlot();
     return responseBase(
@@ -108,15 +143,19 @@ export class MeteoraAdapter implements DexAdapter {
       {
         source: "meteora-dlmm-sdk",
         slot,
+        requested_amount_in: req.quoted_amount_in,
+        partial_fill: partialFill,
         consumed_in_amount: quote.consumedInAmount?.toString?.() ?? null,
         fee_amount: quote.fee?.toString?.() ?? null,
         protocol_fee: quote.protocolFee?.toString?.() ?? null,
         price_impact: quote.priceImpact?.toString?.() ?? null,
         end_price: quote.endPrice?.toString?.() ?? null,
+        bin_array_count: binArrayCount,
         bin_arrays: binArrayAddresses,
         quote: stringifyBigInts(quote)
       },
-      quote.fee?.toString?.() ?? null
+      quote.fee?.toString?.() ?? null,
+      quote.consumedInAmount.toString(),
     );
   }
 }

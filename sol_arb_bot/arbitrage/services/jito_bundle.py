@@ -9,11 +9,13 @@ from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Processed
 from solders.address_lookup_table_account import AddressLookupTableAccount
 from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
+from solders.instruction import Instruction
 from solders.keypair import Keypair
 from solders.message import MessageV0
 from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import VersionedTransaction
+from spl.token.instructions import CloseAccountParams, close_account
 
 from .dex_builders import SwapHop, compile_route_instructions
 
@@ -58,6 +60,37 @@ def decode_spl_token_amount(account_data: Any) -> int:
     if len(raw) < 72:
         raise ValueError("The simulated token account data is incomplete.")
     return int.from_bytes(raw[64:72], "little", signed=False)
+
+
+def close_empty_token_account_instructions(
+    owner: Pubkey,
+    token_accounts: list[tuple[Pubkey, Pubkey]],
+    simulated_accounts: list[Any],
+) -> list[Instruction]:
+    if len(token_accounts) != len(simulated_accounts):
+        raise ValueError("Simulation did not return every token account.")
+
+    instructions = []
+    for (account, token_program_id), simulated_account in zip(
+        token_accounts,
+        simulated_accounts,
+        strict=True,
+    ):
+        if simulated_account is None:
+            raise ValueError(f"Simulation did not return token account {account}.")
+        if decode_spl_token_amount(simulated_account.data) == 0:
+            instructions.append(
+                close_account(
+                    CloseAccountParams(
+                        program_id=token_program_id,
+                        account=account,
+                        dest=owner,
+                        owner=owner,
+                        signers=[],
+                    )
+                )
+            )
+    return instructions
 
 
 def _result(status: str, reason: str, **values) -> dict:
@@ -114,6 +147,8 @@ async def evaluate_and_execute_route(
     tip_share_bps: int = 4_000,
     max_tip_lamports: int = 5_000_000,
     live_execution_enabled: bool = False,
+    ata_setup_instructions: list[Instruction] | None = None,
+    closeable_token_accounts: list[tuple[Pubkey, Pubkey]] | None = None,
 ) -> dict:
     """
     Simulate a WSOL -> token(s) -> WSOL route and optionally submit it to Jito.
@@ -131,6 +166,8 @@ async def evaluate_and_execute_route(
     )
 
     owner = payer.pubkey()
+    ata_setup_instructions = ata_setup_instructions or []
+    closeable_token_accounts = closeable_token_accounts or []
 
     if hops[0].mint_in not in mint_to_ata or hops[-1].mint_out not in mint_to_ata:
         return _result("FAILED", "The WSOL token account is missing from mint_to_ata.")
@@ -155,6 +192,7 @@ async def evaluate_and_execute_route(
     sim_ixs = [
         set_compute_unit_limit(MAX_COMPUTE_UNITS),
         set_compute_unit_price(0),
+        *ata_setup_instructions,
         *sim_swap_ixs,
     ]
     sim_msg = MessageV0.try_compile(owner, sim_ixs, lookup_tables, blockhash)
@@ -166,7 +204,10 @@ async def evaluate_and_execute_route(
         replace_recent_blockhash=True,
         commitment=Processed,
         # solana-py expects base58-encoded strings here, not Pubkey objects.
-        accounts_addresses=[str(wsol_ata)],
+        accounts_addresses=[
+            str(wsol_ata),
+            *(str(account) for account, _ in closeable_token_accounts),
+        ],
         accounts_encoding="base64",
     )
     sim_val = sim_resp.value
@@ -235,6 +276,15 @@ async def evaluate_and_execute_route(
             **result_values,
         )
 
+    try:
+        close_instructions = close_empty_token_account_instructions(
+            owner,
+            closeable_token_accounts,
+            list(sim_val.accounts[1:]),
+        )
+    except ValueError as exc:
+        return _result("FAILED", str(exc), **result_values)
+
     # The final swap's min_amount_out is the output of that swap, NOT the
     # resulting WSOL ATA balance. Therefore use the route's WSOL input amount,
     # not the entire pre-trade WSOL account balance.
@@ -246,7 +296,36 @@ async def evaluate_and_execute_route(
         + min_net_profit_lamports
     )
 
-    units_used = sim_val.units_consumed or 400_000
+    close_sim_ixs = [
+        set_compute_unit_limit(MAX_COMPUTE_UNITS),
+        set_compute_unit_price(0),
+        *ata_setup_instructions,
+        *sim_swap_ixs,
+        *close_instructions,
+    ]
+    close_sim_msg = MessageV0.try_compile(
+        owner,
+        close_sim_ixs,
+        lookup_tables,
+        blockhash,
+    )
+    close_sim_tx = VersionedTransaction(close_sim_msg, [payer])
+    close_simulation = await rpc_client.simulate_transaction(
+        close_sim_tx,
+        sig_verify=False,
+        replace_recent_blockhash=True,
+        commitment=Processed,
+    )
+    if close_simulation.value.err is not None:
+        return _result(
+            "FAILED",
+            f"ATA cleanup simulation failed: {close_simulation.value.err}",
+            logs=close_simulation.value.logs or [],
+            **result_values,
+        )
+
+    units_used = close_simulation.value.units_consumed or 400_000
+    result_values["units_consumed"] = units_used
     tight_cu_limit = min(
         MAX_COMPUTE_UNITS,
         max(200_000, math.ceil(units_used * 1.15)),
@@ -263,7 +342,9 @@ async def evaluate_and_execute_route(
     final_ixs = [
         set_compute_unit_limit(tight_cu_limit),
         set_compute_unit_price(0),
+        *ata_setup_instructions,
         *final_swap_ixs,
+        *close_instructions,
         transfer(
             TransferParams(
                 from_pubkey=owner,

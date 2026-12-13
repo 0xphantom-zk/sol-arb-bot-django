@@ -34,7 +34,8 @@ export function responseBase(
   poolAccounts: Record<string, unknown>,
   instructionAccounts: any[],
   metadata: Record<string, unknown>,
-  fee: string | null = null
+  fee: string | null = null,
+  amountIn: string = request.quoted_amount_in
 ): QuoteResponse {
   return {
     success: true,
@@ -42,7 +43,7 @@ export function responseBase(
     pool_address: request.pool_address,
     mint_in: request.mint_in,
     mint_out: request.mint_out,
-    quoted_amount_in: request.quoted_amount_in,
+    quoted_amount_in: amountIn,
     quoted_amount_out: amountOut,
     min_amount_out: minimumOut,
     fee_amount: fee,

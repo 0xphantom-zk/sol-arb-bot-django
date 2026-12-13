@@ -84,6 +84,6 @@ def normalize_raydium_dex(pooltype: list[str]) -> str | None:
         return "raydium_clmm"
     if "Cpmm" in types:
         return "raydium_cpmm"
-    if "Amm" in types:
+    if "Amm" in types and "OpenBookMarket" in types:
         return "raydium_amm_v4"
     return None

@@ -9,6 +9,7 @@ import {
 } from "@raydium-io/raydium-sdk-v2";
 import BN from "bn.js";
 import { PublicKey } from "@solana/web3.js";
+import { TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import {
   connection,
   rpcSlot,
@@ -18,8 +19,14 @@ import {
 import { env } from "../config.js";
 import { DexAdapter, QuoteRequest } from "../types.js";
 import { amountBN, minOut, responseBase } from "../utils.js";
+import {
+  raydiumAmmV4PoolAccounts,
+  raydiumClmmPoolAccounts,
+  raydiumCpmmPoolAccounts,
+} from "./account-mappers.js";
 
 let raydiumPromise: Promise<any> | undefined;
+const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 
 async function getRaydium() {
   if (!raydiumPromise) {
@@ -92,6 +99,7 @@ export class RaydiumAmmV4Adapter implements DexAdapter {
 
     const poolAccounts = {
       pool_state: poolId,
+      ...raydiumAmmV4PoolAccounts(poolKeys),
       pool_keys: publicKeysDeep(poolKeys),
       pool_info_accounts: publicKeysDeep(poolInfo),
       reserve_accounts: publicKeysDeep(rpcData),
@@ -157,6 +165,7 @@ export class RaydiumCpmmAdapter implements DexAdapter {
       minimum,
       {
         pool_state: req.pool_address,
+        ...raydiumCpmmPoolAccounts(poolKeys, poolInfo, baseIn),
         pool_keys: publicKeysDeep(poolKeys),
         pool_info_accounts: publicKeysDeep(poolInfo),
         rpc_accounts: publicKeysDeep(rpcData),
@@ -266,11 +275,14 @@ export class RaydiumClmmAdapter implements DexAdapter {
       minOut(out, req.slippage_bps),
       {
         pool_state: req.pool_address,
-        observation: rpcData.observationId?.toBase58?.() ?? null,
-        tick_arrays: tickArrayAddresses,
-        tick_array_bitmap_extension: bitmapAccount
-          ? bitmapPda.toBase58()
-          : null,
+        ...raydiumClmmPoolAccounts(
+          pInfo,
+          direction,
+          tickArrayAddresses,
+          bitmapAccount ? bitmapPda.toBase58() : null,
+          TOKEN_2022_PROGRAM_ID.toBase58(),
+          MEMO_PROGRAM_ID,
+        ),
         pool_info_accounts: publicKeysDeep(pInfo),
         rpc_pool_accounts: publicKeysDeep(rpcData),
       },
