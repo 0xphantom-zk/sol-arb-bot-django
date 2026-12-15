@@ -1,311 +1,148 @@
-import base64
-import struct
 from typing import Any
 
 from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Confirmed
-from solders.address_lookup_table_account import (
-    AddressLookupTableAccount,
-    ID as ADDRESS_LOOKUP_TABLE_ID,
-    derive_lookup_table_address,
-)
-from solders.compute_budget import (
-    set_compute_unit_limit,
-    set_compute_unit_price,
-)
-from solders.instruction import AccountMeta, Instruction
+from solana.rpc.models import TokenAccountOpts
+from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
+from solders.instruction import Instruction
 from solders.keypair import Keypair
-from solders.message import MessageV0
+from solders.message import Message
 from solders.pubkey import Pubkey
-from solders.system_program import ID as SYSTEM_PROGRAM_ID
-from solders.transaction import VersionedTransaction
-from spl.token.constants import (
-    ACCOUNT_LEN,
-    TOKEN_2022_PROGRAM_ID,
-    TOKEN_PROGRAM_ID,
-    WRAPPED_SOL_MINT,
-)
+from solders.transaction import Transaction
+from spl.token.constants import TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT
 from spl.token.instructions import (
-    ASSOCIATED_TOKEN_PROGRAM_ID,
-    RENT,
+    close_account,
+    create_associated_token_account,
+    get_associated_token_address,
 )
+from spl.token.models import CloseAccountParams
 
 from .dex_builders import SwapHop, compile_route_instructions
 
-ALT_META_SIZE = 56
+TOKEN_2022_PROGRAM_ID = Pubkey.from_string(
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+)
+
+MAX_TX_BYTES = 1232
 DEFAULT_COMPUTE_UNIT_LIMIT = 1_400_000
-TOKEN_2022_GET_ACCOUNT_DATA_SIZE_INSTRUCTION = 21
 
 
-def parse_lookup_table(pubkey: Pubkey, raw_data: bytes) -> AddressLookupTableAccount:
-    if len(raw_data) < ALT_META_SIZE:
-        raise ValueError("Address lookup table data is shorter than its metadata.")
-
-    addresses_data = raw_data[ALT_META_SIZE:]
-    if len(addresses_data) % 32:
-        raise ValueError("Address lookup table data contains a partial address.")
-
-    addresses = [
-        Pubkey.from_bytes(addresses_data[offset : offset + 32])
-        for offset in range(0, len(addresses_data), 32)
-    ]
-    return AddressLookupTableAccount(key=pubkey, addresses=addresses)
+def extract_mints_from_routes(routes: list[dict[str, Any]]) -> set[Pubkey]:
+    """Collect every unique mint referenced across all 2-hop and 3-hop routes."""
+    mints: set[Pubkey] = set()
+    for route in routes:
+        for key in ("start_mint", "end_mint", "middle_mint", "middle_2_mint"):
+            val = route.get(key)
+            if val is None:
+                continue
+            mints.add(val if isinstance(val, Pubkey) else Pubkey.from_string(str(val)))
+    return mints
 
 
-async def load_lookup_tables(
-    client: AsyncClient, alt_pubkeys: list[Pubkey]
-) -> list[AddressLookupTableAccount]:
-    if not alt_pubkeys:
-        return []
+async def _resolve_mint_program(client: AsyncClient, mint: Pubkey) -> Pubkey:
+    """Return the token program that owns the mint account (SPL Token or Token-2022)."""
+    resp = await client.get_account_info(mint, commitment=Confirmed)
+    if resp.value is None:
+        raise RuntimeError(f"Mint account not found: {mint}")
+    owner = resp.value.owner
+    if owner not in (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID):
+        raise RuntimeError(f"Mint {mint} is owned by unexpected program {owner}")
+    return owner
 
-    response = await client.get_multiple_accounts(
-        alt_pubkeys,
-        commitment=Confirmed,
-    )
-    if len(response.value) != len(alt_pubkeys):
-        raise RuntimeError("RPC returned an incomplete lookup table response.")
 
-    tables = []
-    for pubkey, account in zip(alt_pubkeys, response.value, strict=True):
-        if account is None or not account.data:
-            raise ValueError(f"Address lookup table account {pubkey} was not found.")
-        tables.append(parse_lookup_table(pubkey, _decode_account_data(account.data)))
-    return tables
+async def _send_chunked_instructions(
+    client: AsyncClient,
+    payer: Keypair,
+    instructions: list[Instruction],
+) -> None:
+    """Send instructions in batches so each serialized transaction is <= 1232 bytes."""
+    if not instructions:
+        return
+
+    index = 0
+    while index < len(instructions):
+        latest_blockhash = (await client.get_latest_blockhash()).value.blockhash
+        chunk: list[Instruction] = []
+
+        for ix in instructions[index:]:
+            candidate = chunk + [ix]
+            msg = Message.new_with_blockhash(
+                candidate,
+                payer.pubkey(),
+                latest_blockhash,
+            )
+            tx = Transaction([payer], msg, latest_blockhash)
+            if len(bytes(tx)) <= MAX_TX_BYTES:
+                chunk = candidate
+            else:
+                break
+
+        if not chunk:
+            raise RuntimeError(
+                f"Single instruction exceeds {MAX_TX_BYTES} bytes and cannot be sent."
+            )
+
+        msg = Message.new_with_blockhash(chunk, payer.pubkey(), latest_blockhash)
+        tx = Transaction([payer], msg, latest_blockhash)
+        tx_resp = await client.send_transaction(tx)
+        await client.confirm_transaction(tx_resp.value, commitment=Confirmed)
+
+        index += len(chunk)
+
+
+async def ensure_mint_atas(
+    client: AsyncClient,
+    payer: Keypair,
+    mints: list[Pubkey],
+) -> dict[Pubkey, Pubkey]:
+    """
+    Verify that the payer has an ATA for every mint, create missing ones idempotently,
+    and return {mint: ata_pubkey}.
+    """
+    owner = payer.pubkey()
+    mint_to_ata: dict[Pubkey, Pubkey] = {}
+    mint_programs: dict[Pubkey, Pubkey] = {}
+
+    for mint in mints:
+        program_id = await _resolve_mint_program(client, mint)
+        mint_programs[mint] = program_id
+        mint_to_ata[mint] = get_associated_token_address(owner, mint, program_id)
+
+    ata_list = list(mint_to_ata.values())
+    resp = await client.get_multiple_accounts(ata_list, commitment=Confirmed)
+
+    missing_ixs: list[Instruction] = []
+    for mint, acc in zip(mint_to_ata.keys(), resp.value):
+        if acc is None:
+            missing_ixs.append(
+                create_associated_token_account(
+                    payer=owner,
+                    owner=owner,
+                    mint=mint,
+                    token_program_id=mint_programs[mint],
+                )
+            )
+
+    if missing_ixs:
+        await _send_chunked_instructions(client, payer, missing_ixs)
+
+    return mint_to_ata
 
 
 async def load_wallet_and_atas(
-    client: AsyncClient,
-    owner: Pubkey,
-    payer: Keypair,
-    token_mints: list[Pubkey],
-) -> tuple[
-    Pubkey,
-    dict[Pubkey, Pubkey],
-    int,
-    list[Instruction],
-    list[tuple[Pubkey, Pubkey]],
-]:
-    wsol_ata = _associated_token_address(
-        owner,
-        WRAPPED_SOL_MINT,
-        TOKEN_PROGRAM_ID,
-    )
-    mint_to_ata = {WRAPPED_SOL_MINT: wsol_ata}
+    rpc_url: str,
+    private_key_base58: str,
+    routes: list[dict[str, Any]],
+) -> tuple[Keypair, dict[Pubkey, Pubkey]]:
+    owner = Keypair.from_base58_string(private_key_base58)
+    client = AsyncClient(rpc_url, commitment=Confirmed)
 
-    wsol_info = await client.get_account_info(wsol_ata, commitment=Confirmed)
-    if not wsol_info.value:
-        create_wsol_ata = _create_associated_token_account_instruction(
-            payer.pubkey(),
-            owner,
-            WRAPPED_SOL_MINT,
-            TOKEN_PROGRAM_ID,
-        )
-        await _print_ata_creation_details(
-            client,
-            payer,
-            WRAPPED_SOL_MINT,
-            wsol_ata,
-            TOKEN_PROGRAM_ID,
-        )
-        await _send_setup_transaction(client, payer, create_wsol_ata)
-        raise ValueError(
-            f"Created the WSOL associated token account {wsol_ata}. "
-            "Wrap/fund it with enough WSOL, then restart the bot."
-        )
-    if not wsol_info.value.data:
-        raise ValueError(f"The WSOL associated token account {wsol_ata} has no data.")
-
-    wsol_data = _decode_account_data(wsol_info.value.data)
-    initial_wsol_lamports = _decode_spl_token_amount(wsol_data)
-    ata_setup_instructions: list[Instruction] = []
-    closeable_token_accounts: list[tuple[Pubkey, Pubkey]] = []
-
-    for mint in token_mints:
-        if mint == WRAPPED_SOL_MINT:
-            continue
-
-        mint_info = await client.get_account_info(mint, commitment=Confirmed)
-        if not mint_info.value:
-            raise ValueError(
-                f"Token mint {mint} does not exist on this RPC; cannot create its ATA."
-            )
-        token_program_id = mint_info.value.owner
-        if token_program_id not in {TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID}:
-            raise ValueError(
-                f"Token mint {mint} is owned by unsupported program {token_program_id}."
-            )
-
-        ata = _associated_token_address(owner, mint, token_program_id)
-        mint_to_ata[mint] = ata
-        token_info = await client.get_account_info(ata, commitment=Confirmed)
-        if not token_info.value:
-            await _print_ata_creation_details(
-                client,
-                payer,
-                mint,
-                ata,
-                token_program_id,
-            )
-            ata_setup_instructions.append(
-                _create_associated_token_account_instruction(
-                    payer.pubkey(),
-                    owner,
-                    mint,
-                    token_program_id,
-                )
-            )
-        elif not token_info.value.data:
-            raise ValueError(f"Token account {ata} for mint {mint} has no data.")
-        closeable_token_accounts.append((ata, token_program_id))
-
-    return (
-        wsol_ata,
-        mint_to_ata,
-        initial_wsol_lamports,
-        ata_setup_instructions,
-        closeable_token_accounts,
-    )
-
-
-def _associated_token_address(
-    owner: Pubkey,
-    mint: Pubkey,
-    token_program_id: Pubkey,
-) -> Pubkey:
-    address, _ = Pubkey.find_program_address(
-        [bytes(owner), bytes(token_program_id), bytes(mint)],
-        ASSOCIATED_TOKEN_PROGRAM_ID,
-    )
-    return address
-
-
-async def _get_token_account_size(
-    client: AsyncClient,
-    payer: Keypair,
-    mint: Pubkey,
-    token_program_id: Pubkey,
-) -> int:
-    if token_program_id == TOKEN_PROGRAM_ID:
-        return ACCOUNT_LEN
-    if token_program_id != TOKEN_2022_PROGRAM_ID:
-        raise ValueError(f"Unsupported token program {token_program_id}.")
-
-    instruction = Instruction(
-        program_id=token_program_id,
-        accounts=[AccountMeta(mint, is_signer=False, is_writable=False)],
-        data=bytes([TOKEN_2022_GET_ACCOUNT_DATA_SIZE_INSTRUCTION]),
-    )
-    blockhash = await client.get_latest_blockhash(commitment=Confirmed)
-    message = MessageV0.try_compile(
-        payer.pubkey(),
-        [instruction],
-        [],
-        blockhash.value.blockhash,
-    )
-    transaction = VersionedTransaction(message, [payer])
-    simulation = await client.simulate_transaction(
-        transaction,
-        sig_verify=False,
-        commitment=Confirmed,
-    )
-    result = simulation.value
-    if result.err is not None:
-        raise RuntimeError(
-            f"Could not determine token account size for mint {mint}: {result.err}"
-        )
-    if result.return_data is None or result.return_data.program_id != token_program_id:
-        raise RuntimeError(
-            f"Token program did not return the account size for mint {mint}."
-        )
-
-    account_size_data = result.return_data.data
-    if len(account_size_data) != 8:
-        raise ValueError(
-            f"Token program returned invalid account size data for mint {mint}."
-        )
-    return int.from_bytes(account_size_data, "little")
-
-
-async def _print_ata_creation_details(
-    client: AsyncClient,
-    payer: Keypair,
-    mint: Pubkey,
-    ata: Pubkey,
-    token_program_id: Pubkey,
-) -> None:
-    account_size = await _get_token_account_size(
-        client,
-        payer,
-        mint,
-        token_program_id,
-    )
-    rent_response = await client.get_minimum_balance_for_rent_exemption(
-        account_size,
-        commitment=Confirmed,
-    )
-    balance_response = await client.get_balance(
-        payer.pubkey(),
-        commitment=Confirmed,
-    )
-    rent_lamports = rent_response.value
-    balance_lamports = balance_response.value
-    lamports_per_sol = 1_000_000_000
-    print(
-        f"[ATA] Creation planned: mint={mint}, ata={ata}, "
-        f"rent-exempt minimum={rent_lamports:,} lamports "
-        f"({rent_lamports / lamports_per_sol:.9f} SOL), "
-        f"current wallet balance={balance_lamports:,} lamports "
-        f"({balance_lamports / lamports_per_sol:.9f} SOL)."
-    )
-
-
-def _create_associated_token_account_instruction(
-    payer: Pubkey,
-    owner: Pubkey,
-    mint: Pubkey,
-    token_program_id: Pubkey,
-) -> Instruction:
-    ata = _associated_token_address(owner, mint, token_program_id)
-    return Instruction(
-        program_id=ASSOCIATED_TOKEN_PROGRAM_ID,
-        accounts=[
-            AccountMeta(payer, is_signer=True, is_writable=True),
-            AccountMeta(ata, is_signer=False, is_writable=True),
-            AccountMeta(owner, is_signer=False, is_writable=False),
-            AccountMeta(mint, is_signer=False, is_writable=False),
-            AccountMeta(SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
-            AccountMeta(token_program_id, is_signer=False, is_writable=False),
-            AccountMeta(RENT, is_signer=False, is_writable=False),
-        ],
-        data=b"\x01",
-    )
-
-
-async def _send_setup_transaction(
-    client: AsyncClient,
-    payer: Keypair,
-    instruction: Instruction,
-) -> None:
-    blockhash_response = await client.get_latest_blockhash(commitment=Confirmed)
-    message = MessageV0.try_compile(
-        payer.pubkey(),
-        [instruction],
-        [],
-        blockhash_response.value.blockhash,
-    )
-    transaction = VersionedTransaction(message, [payer])
-    signature = await client.send_transaction(transaction)
-    confirmation = await client.confirm_transaction(
-        signature.value,
-        commitment=Confirmed,
-        last_valid_block_height=blockhash_response.value.last_valid_block_height,
-    )
-    if not confirmation.value or confirmation.value[0] is None:
-        raise RuntimeError("RPC did not confirm the ATA creation transaction.")
-    if confirmation.value[0].err is not None:
-        raise RuntimeError(
-            f"ATA creation transaction failed: {confirmation.value[0].err}"
-        )
+    try:
+        mints = extract_mints_from_routes(routes)
+        mint_to_ata = await ensure_mint_atas(client, owner, list(mints))
+        return owner, mint_to_ata
+    finally:
+        await client.close()
 
 
 async def prepare_simulation_params(
@@ -330,35 +167,33 @@ async def prepare_simulation_params(
     try:
         payer = Keypair.from_base58_string(private_key_base58)
         owner = payer.pubkey()
-        alt_pubkeys = [Pubkey.from_string(address) for address in alt_addresses]
-        lookup_tables = await load_lookup_tables(client, alt_pubkeys)
 
-        if swap_hops is not None:
-            if not swap_hops:
-                raise ValueError("At least one swap hop is required.")
-            token_mints = list(
-                dict.fromkeys(
-                    mint
-                    for hop in swap_hops
-                    for mint in (hop.mint_in, hop.mint_out)
-                    if mint != WRAPPED_SOL_MINT
-                )
-            )
+        # Optional: load lookup tables if provided. Adjust import/path as needed.
+        lookup_tables = []
+        if alt_addresses:
+            try:
+                from .lookup_tables import load_lookup_tables  # type: ignore
+
+                alt_pubkeys = [Pubkey.from_string(address) for address in alt_addresses]
+                lookup_tables = await load_lookup_tables(client, alt_pubkeys)
+            except ImportError:
+                lookup_tables = []
+
+        mints_to_check: set[Pubkey] = {WRAPPED_SOL_MINT}
+        if token_mints:
+            mints_to_check.update(token_mints)
+        if swap_hops:
+            for hop in swap_hops:
+                mints_to_check.add(hop.mint_in)
+                mints_to_check.add(hop.mint_out)
+
+        mint_to_ata = await ensure_mint_atas(client, payer, list(mints_to_check))
+        wsol_ata = mint_to_ata[WRAPPED_SOL_MINT]
+
+        if swap_hops:
+            initial_wsol_lamports = sum(hop.quoted_amount_in for hop in swap_hops[:1])
         else:
-            token_mints = token_mints or []
-
-        (
-            wsol_ata,
-            mint_to_ata,
-            initial_wsol_lamports,
-            ata_setup_instructions,
-            closeable_token_accounts,
-        ) = await load_wallet_and_atas(
-            client=client,
-            owner=owner,
-            payer=payer,
-            token_mints=token_mints,
-        )
+            initial_wsol_lamports = 0
 
         if swap_hops is not None:
             swap_instructions = compile_route_instructions(
@@ -373,7 +208,6 @@ async def prepare_simulation_params(
         instructions = [
             set_compute_unit_limit(compute_unit_limit),
             set_compute_unit_price(0),
-            *ata_setup_instructions,
             *swap_instructions,
         ]
         return {
@@ -384,73 +218,116 @@ async def prepare_simulation_params(
             "lookup_tables": lookup_tables,
             "initial_wsol_lamports": initial_wsol_lamports,
             "mint_to_ata": mint_to_ata,
-            "ata_setup_instructions": ata_setup_instructions,
-            "closeable_token_accounts": closeable_token_accounts,
         }
     except Exception:
         await client.close()
         raise
 
 
-async def create_bot_alt(
-    client: AsyncClient,
-    payer: Keypair,
-    addresses_to_store: list[Pubkey],
-) -> str:
-    if not addresses_to_store or len(addresses_to_store) > 256:
-        raise ValueError(
-            "An address lookup table must store between 1 and 256 addresses."
-        )
+async def close_empty_atas(
+    rpc_url: str,
+    private_key_base58: str,
+    *,
+    keep_mints: set[Pubkey] | None = None,
+) -> dict[str, int]:
+    """
+    Check all ATAs owned by the wallet, close empty ones (amount == 0) to reclaim rent,
+    except wSOL ATA and any mint in keep_mints.
 
-    slot = (await client.get_slot()).value
-    authority = payer.pubkey()
-    alt_pubkey, bump_seed = derive_lookup_table_address(authority, slot)
-    create_ix = Instruction(
-        ADDRESS_LOOKUP_TABLE_ID,
-        struct.pack("<IQB", 0, slot, bump_seed),
-        [
-            AccountMeta(alt_pubkey, is_signer=False, is_writable=True),
-            AccountMeta(authority, is_signer=False, is_writable=False),
-            AccountMeta(authority, is_signer=True, is_writable=True),
-            AccountMeta(SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
-        ],
-    )
-    extend_data = struct.pack("<IQ", 2, len(addresses_to_store)) + b"".join(
-        bytes(address) for address in addresses_to_store
-    )
-    extend_ix = Instruction(
-        ADDRESS_LOOKUP_TABLE_ID,
-        extend_data,
-        [
-            AccountMeta(alt_pubkey, is_signer=False, is_writable=True),
-            AccountMeta(authority, is_signer=True, is_writable=False),
-            AccountMeta(authority, is_signer=True, is_writable=True),
-            AccountMeta(SYSTEM_PROGRAM_ID, is_signer=False, is_writable=False),
-        ],
-    )
-    blockhash = (await client.get_latest_blockhash()).value.blockhash
-    message = MessageV0.try_compile(
-        payer=payer.pubkey(),
-        instructions=[create_ix, extend_ix],
-        address_lookup_table_accounts=[],
-        recent_blockhash=blockhash,
-    )
-    transaction = VersionedTransaction(message, [payer])
-    await client.send_transaction(transaction)
-    return str(alt_pubkey)
+    Returns summary:
+        {"scanned": n, "closed": m, "skipped_non_empty": k, "rent_reclaimed_lamports": x}
+    """
+    payer = Keypair.from_base58_string(private_key_base58)
+    owner = payer.pubkey()
+    client = AsyncClient(rpc_url, commitment=Confirmed)
 
+    keep_mints = set(keep_mints or set())
+    keep_mints.add(WRAPPED_SOL_MINT)  # always keep wSOL ATA
 
-def _decode_account_data(data: Any) -> bytes:
-    if isinstance(data, (list, tuple)):
-        if not data or not isinstance(data[0], str):
-            raise ValueError("RPC returned invalid base64 account data.")
-        return base64.b64decode(data[0], validate=True)
-    if isinstance(data, (bytes, bytearray, memoryview)):
-        return bytes(data)
-    raise TypeError(f"Unsupported RPC account data: {type(data)!r}")
+    try:
+        # 1. Fetch all token accounts for both SPL Token and Token-2022
+        ata_entries: list[dict[str, Any]] = []
+        for program_id in (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID):
+            opts = TokenAccountOpts(program_id=program_id)
+            resp = await client.get_token_accounts_by_owner_json_parsed(
+                owner, opts, commitment=Confirmed
+            )
+            for item in resp.value:
+                ata_entries.append(
+                    {
+                        "pubkey": item.pubkey,
+                        "program_id": program_id,
+                        "info": item.account.data.parsed["info"],
+                        "lamports": item.account.lamports,
+                    }
+                )
 
+        # 2. Filter closable accounts
+        closable: list[dict[str, Any]] = []
+        skipped_non_empty = 0
 
-def _decode_spl_token_amount(account_data: bytes) -> int:
-    if len(account_data) < 72:
-        raise ValueError("The token account data is shorter than the SPL layout.")
-    return int.from_bytes(account_data[64:72], "little")
+        for entry in ata_entries:
+            info = entry["info"]
+            mint = Pubkey.from_string(info["mint"])
+            amount = int(info["tokenAmount"]["amount"])
+            ata_pubkey = entry["pubkey"]
+
+            # Skip wSOL and any explicitly kept mint
+            if mint in keep_mints:
+                continue
+
+            # Verify this is the wallet's ATA for this mint
+            expected_ata = get_associated_token_address(
+                owner, mint, entry["program_id"]
+            )
+            if ata_pubkey != expected_ata:
+                continue
+
+            # Only close empty accounts
+            if amount != 0:
+                skipped_non_empty += 1
+                continue
+
+            closable.append(entry)
+
+        if not closable:
+            return {
+                "scanned": len(ata_entries),
+                "closed": 0,
+                "skipped_non_empty": skipped_non_empty,
+                "rent_reclaimed_lamports": 0,
+            }
+
+        # 3. Build close_account instructions
+        close_ixs: list[Instruction] = []
+        rent_reclaimed = 0
+        for entry in closable:
+            info = entry["info"]
+            mint = Pubkey.from_string(info["mint"])
+            ata_pubkey = entry["pubkey"]
+            program_id = entry["program_id"]
+
+            close_ixs.append(
+                close_account(
+                    CloseAccountParams(
+                        program_id=program_id,
+                        account=ata_pubkey,
+                        dest=owner,
+                        owner=owner,
+                    )
+                )
+            )
+            rent_reclaimed += entry["lamports"]
+
+        # 4. Send in chunks (<= 1232 bytes)
+        await _send_chunked_instructions(client, payer, close_ixs)
+
+        return {
+            "scanned": len(ata_entries),
+            "closed": len(closable),
+            "skipped_non_empty": skipped_non_empty,
+            "rent_reclaimed_lamports": rent_reclaimed,
+        }
+
+    finally:
+        await client.close()

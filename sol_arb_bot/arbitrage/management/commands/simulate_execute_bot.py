@@ -1,25 +1,16 @@
 import asyncio
 import os
 from typing import Any
-import time
 
 import httpx
 from asgiref.sync import sync_to_async
 from django.core.management.base import BaseCommand, CommandError
 from dotenv import load_dotenv
 
+from arbitrage.quote_accounts.examples.get_swaphop import get_quote
+from arbitrage.routes import find_three_hop_routes, find_two_hop_routes
 from arbitrage.services.dex_builders import SwapHop
-from arbitrage.services.init_setup import prepare_simulation_params
-from arbitrage.services.jito_bundle import evaluate_and_execute_route
-from arbitrage.routes import (
-    find_three_hop_routes,
-    find_two_hop_routes,
-)
-from arbitrage.services.simulate_execute import simulate_arb_route
-from arbitrage.quote_accounts.examples.get_swaphop import (
-    QuoteLiquidityError,
-    get_quote,
-)
+from arbitrage.services.init_setup import close_empty_atas, load_wallet_and_atas
 
 
 @sync_to_async
@@ -33,7 +24,6 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
 
     swap_hops = []
     if route.get("hops") == 2:
-
         first_pool = route.get("pools")[0]
         second_pool = route.get("pools")[1]
 
@@ -58,7 +48,6 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
             return []
         swap_hops = [first_swap_hops, second_swap_hops]
     elif route.get("hops") == 3:
-
         first_pool = route.get("pools")[0]
         second_pool = route.get("pools")[1]
         third_pool = route.get("pools")[2]
@@ -211,6 +200,25 @@ class Command(BaseCommand):
         try:
             while True:
                 routes = await _find_candidate_routes(limit * 10)
+                # create all mint atas for all routes
+                if routes:
+                    try:
+                        _, mint_to_ata = await load_wallet_and_atas(
+                            rpc_url=rpc_url,
+                            private_key_base58=private_key,
+                            routes=routes,
+                        )
+                    except Exception as exc:
+                        self.stderr.write(self.style.ERROR(f"ATA setup failed: {exc}"))
+                        raise
+                    else:
+                        self.stdout.write(
+                            self.style.SUCCESS(
+                                f"ATA setup succeeded: {len(mint_to_ata)} accounts ready "
+                                f"for {len(routes)} routes."
+                            )
+                        )
+
                 if not routes:
                     self.stdout.write("No candidate routes found.")
                 else:
@@ -297,6 +305,12 @@ class Command(BaseCommand):
                 if once:
                     return
                 await asyncio.sleep(interval)
+
+                cleanup = await close_empty_atas(
+                    rpc_url=rpc_url,
+                    private_key_base58=private_key,
+                )
+                self.stdout.write(self.style.SUCCESS(f"ATA cleanup: {cleanup}"))
         finally:
             await quote_http_client.aclose()
             if execution_http_client is not None:

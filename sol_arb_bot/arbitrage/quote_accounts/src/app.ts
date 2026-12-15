@@ -8,6 +8,7 @@ import { get_meteora_active_bin_price } from "./adapters/meteora.js";
 import { env, corsOrigins } from "./config.js";
 import { connection, rpcSlot } from "./solana.js";
 import { QuoteRequest } from "./types.js";
+import { formatErrorMessage } from "./utils.js";
 
 const requestSchema = z.object({
   dex: z.enum(["meteora", "orca", "raydium_clmm", "raydium_amm_v4", "raydium_cpmm"]),
@@ -91,8 +92,11 @@ app.post("/api/v1/quote", auth, async (req, res) => {
           })
         ]);
     res.json(result);
-  } catch (e: any) {
-    const message = e?.message ?? "Unknown quote error";
+  } catch (error: unknown) {
+    const message = formatErrorMessage(error);
+    console.error(
+      `Quote failed for ${request.dex} pool ${request.pool_address}: ${message}`,
+    );
     const status = /timeout/i.test(message) ? 504 : 422;
     res.status(status).json({ success: false, dex: request.dex, error: message });
   } finally {

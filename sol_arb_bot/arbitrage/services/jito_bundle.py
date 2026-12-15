@@ -15,7 +15,8 @@ from solders.message import MessageV0
 from solders.pubkey import Pubkey
 from solders.system_program import TransferParams, transfer
 from solders.transaction import VersionedTransaction
-from spl.token.instructions import CloseAccountParams, close_account
+from spl.token.instructions import close_account
+from spl.token.models import CloseAccountParams
 
 from .dex_builders import SwapHop, compile_route_instructions
 

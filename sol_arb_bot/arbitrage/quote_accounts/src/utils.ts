@@ -27,6 +27,29 @@ export function minOut(out: BN | bigint | string, bps: number): string {
   return (n * BigInt(10000 - bps) / 10000n).toString();
 }
 
+export function formatErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message || error.name;
+  if (typeof error === "string") return error;
+  if (error === null || typeof error !== "object") return String(error);
+
+  try {
+    const message = Reflect.get(error, "message");
+    if (typeof message === "string" && message) return message;
+
+    const details = JSON.stringify(error, (key, value: unknown) => {
+      if (/^(api[_-]?key|authorization|password|secret|private[_-]?key)$/i.test(key)) {
+        return "[REDACTED]";
+      }
+      return typeof value === "bigint" ? value.toString() : value;
+    });
+    if (details && details !== "{}") return details;
+  } catch {
+    return Object.prototype.toString.call(error);
+  }
+
+  return Object.prototype.toString.call(error);
+}
+
 export function responseBase(
   request: QuoteRequest,
   amountOut: string,
