@@ -154,28 +154,40 @@ test("Raydium CPMM mapper selects vaults and token programs by direction", () =>
 });
 
 test("Raydium CLMM mapper selects direction-specific vaults", () => {
-  const mapped = raydiumClmmPoolAccounts(
-    {
-      ammConfig: { id: "config" },
-      mintA: { vault: "vault-a" },
-      mintB: { vault: "vault-b" },
-      observationId: "observation",
-    },
-    false,
-    ["tick-array"],
-    null,
-    "token-2022",
-    "memo",
-  );
+  const poolInfo = { config: { id: "config", tickSpacing: 64 } };
+  const rpcData = {
+    vaultA: "vault-a",
+    vaultB: "vault-b",
+    observationId: "observation",
+  };
+  const mapAccounts = (direction: boolean) =>
+    raydiumClmmPoolAccounts(
+      poolInfo,
+      rpcData,
+      direction,
+      ["tick-array"],
+      null,
+      "token-2022",
+      "memo",
+    );
 
-  assert.deepEqual(mapped, {
+  const sharedAccounts = {
     amm_config: "config",
-    input_vault: "vault-b",
-    output_vault: "vault-a",
     observation_state: "observation",
     token_2022_program: "token-2022",
     memo_program: "memo",
     tick_arrays: ["tick-array"],
     tick_array_bitmap_extension: null,
+  };
+
+  assert.deepEqual(mapAccounts(false), {
+    ...sharedAccounts,
+    input_vault: "vault-b",
+    output_vault: "vault-a",
+  });
+  assert.deepEqual(mapAccounts(true), {
+    ...sharedAccounts,
+    input_vault: "vault-a",
+    output_vault: "vault-b",
   });
 });

@@ -277,6 +277,7 @@ export class RaydiumClmmAdapter implements DexAdapter {
         pool_state: req.pool_address,
         ...raydiumClmmPoolAccounts(
           pInfo,
+          rpcData,
           direction,
           tickArrayAddresses,
           bitmapAccount ? bitmapPda.toBase58() : null,

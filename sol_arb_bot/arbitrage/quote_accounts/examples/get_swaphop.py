@@ -10,7 +10,7 @@ from solders.pubkey import Pubkey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from services.dex_builders import SwapHop
+from arbitrage.services.dex_builders import SwapHop
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -62,7 +62,7 @@ def get_quote(
         _respect_rate_limit()
 
         try:
-            with httpx.Client(timeout=3.0) as client:
+            with httpx.Client(timeout=9.0) as client:
                 response = client.post(
                     f"{BASE_URL}/api/v1/quote",
                     headers={"x-api-key": api_key},

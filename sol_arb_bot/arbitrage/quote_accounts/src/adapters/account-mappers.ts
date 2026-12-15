@@ -133,7 +133,12 @@ export function raydiumCpmmPoolAccounts(
 }
 
 export function raydiumClmmPoolAccounts(
-  poolInfo: any,
+  poolInfo: { config: { id: unknown } },
+  rpcData: {
+    vaultA: unknown;
+    vaultB: unknown;
+    observationId: unknown;
+  },
   direction: boolean,
   tickArrays: string[],
   bitmapExtension: string | null,
@@ -141,16 +146,16 @@ export function raydiumClmmPoolAccounts(
   memoProgram: string,
 ) {
   return {
-    amm_config: requiredAddress(poolInfo?.ammConfig?.id, "amm_config"),
+    amm_config: requiredAddress(poolInfo.config.id, "amm_config"),
     input_vault: requiredAddress(
-      direction ? poolInfo?.mintA?.vault : poolInfo?.mintB?.vault,
+      direction ? rpcData.vaultA : rpcData.vaultB,
       "input_vault",
     ),
     output_vault: requiredAddress(
-      direction ? poolInfo?.mintB?.vault : poolInfo?.mintA?.vault,
+      direction ? rpcData.vaultB : rpcData.vaultA,
       "output_vault",
     ),
-    observation_state: requiredAddress(poolInfo?.observationId, "observation_state"),
+    observation_state: requiredAddress(rpcData.observationId, "observation_state"),
     token_2022_program: token2022Program,
     memo_program: memoProgram,
     tick_arrays: tickArrays,
