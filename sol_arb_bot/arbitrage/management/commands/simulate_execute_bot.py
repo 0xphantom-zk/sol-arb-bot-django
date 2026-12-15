@@ -10,13 +10,7 @@ from dotenv import load_dotenv
 from arbitrage.quote_accounts.examples.get_swaphop import QuoteLiquidityError, get_quote
 from arbitrage.routes import find_three_hop_routes, find_two_hop_routes
 from arbitrage.services.dex_builders import SwapHop
-from arbitrage.services.init_setup import (
-    close_empty_atas,
-    load_wallet_and_atas,
-    prepare_simulation_params,
-)
-from arbitrage.services.jito_bundle import evaluate_and_execute_route
-from arbitrage.services.simulate_execute import simulate_arb_route
+from arbitrage.services.init_setup import close_empty_atas, load_wallet_and_atas
 
 
 @sync_to_async
@@ -51,7 +45,7 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
         )
         profit = second_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
         if profit <= 0:
-            return []
+            return [], profit
         swap_hops = [first_swap_hops, second_swap_hops]
     elif route.get("hops") == 3:
         first_pool = route.get("pools")[0]
@@ -84,14 +78,14 @@ def _route_swap_hops(route: dict[str, Any]) -> list[SwapHop]:
         )
         profit = third_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
         if profit <= 0:
-            return []
+            return [], profit
         swap_hops = [first_swap_hops, second_swap_hops, third_swap_hops]
 
     if not all(isinstance(hop, SwapHop) for hop in swap_hops):
         raise CommandError(
             "Each route's 'swap_hops' value must contain dex_builders.SwapHop objects."
         )
-    return swap_hops
+    return swap_hops, profit
 
 
 class Command(BaseCommand):
@@ -230,7 +224,9 @@ class Command(BaseCommand):
                 else:
                     for index, route in enumerate(routes, start=1):
                         try:
-                            swap_hops = await sync_to_async(_route_swap_hops)(route)
+                            swap_hops, profit = await sync_to_async(_route_swap_hops)(
+                                route
+                            )
                         except QuoteLiquidityError as exc:
                             self.stderr.write(
                                 f"Skipping route {index}/{len(routes)}: {exc}"
@@ -242,71 +238,79 @@ class Command(BaseCommand):
                             )
                             continue
                         if swap_hops == []:
-                            self.stdout.write("loss profit so update...\n")
-                            continue
-                        params = await prepare_simulation_params(
-                            rpc_url=rpc_url,
-                            private_key_base58=private_key,
-                            alt_addresses=alt_addresses,
-                            swap_hops=swap_hops,
-                            min_final_wsol_out=1,
-                        )
-                        try:
-                            result = await simulate_arb_route(
-                                client=params["client"],
-                                payer=params["payer"],
-                                wsol_ata=params["wsol_ata"],
-                                instructions=params["instructions"],
-                                lookup_tables=params["lookup_tables"],
-                                initial_wsol_lamports=params["initial_wsol_lamports"],
-                                mint_to_ata=params["mint_to_ata"],
-                            )
                             self.stdout.write(
                                 f"Route {index}/{len(routes)}: "
-                                f"gross_profit={result.get('gross_profit_lamports', 0)} "
-                                f"lamports, units={result.get('units_consumed', 0)}"
+                                f"profit={profit} lamports, loss profit,so update skipping."
                             )
-                            if result.get("error"):
-                                self.stderr.write(
-                                    f"Simulation error: {result['error']}"
-                                )
-                                for log in result.get("logs", []):
-                                    self.stderr.write(str(log))
-                                continue
-
-                            if not live_enabled or not result.get("profitable"):
-                                continue
-
-                            if execution_http_client is None:
-                                raise RuntimeError(
-                                    "HTTP client is unavailable for live execution."
-                                )
-                            execution = await evaluate_and_execute_route(
-                                rpc_client=params["client"],
-                                http_client=execution_http_client,
-                                payer=params["payer"],
-                                hops=swap_hops,
-                                wsol_ata=params["wsol_ata"],
-                                mint_to_ata=params["mint_to_ata"],
-                                pre_trade_wsol_lamports=params["initial_wsol_lamports"],
-                                lookup_tables=params["lookup_tables"],
-                                min_net_profit_lamports=min_net_profit_lamports,
-                                tip_share_bps=tip_share_bps,
-                                max_tip_lamports=max_tip_lamports,
-                                live_execution_enabled=True,
-                                ata_setup_instructions=params["ata_setup_instructions"],
-                                closeable_token_accounts=params[
-                                    "closeable_token_accounts"
-                                ],
-                            )
+                            continue
+                        else:
                             self.stdout.write(
-                                f"Jito status={execution['status']}: "
-                                f"{execution['reason']}"
+                                f"Route {index}/{len(routes)}: "
+                                f"profit={profit} lamports, hops={len(swap_hops)}"
                             )
-                            if execution["status"] == "SUBMITTED":
-                                break
-                        finally:
-                            await params["client"].close()
+                        # params = await prepare_simulation_params(
+                        #     rpc_url=rpc_url,
+                        #     private_key_base58=private_key,
+                        #     alt_addresses=alt_addresses,
+                        #     swap_hops=swap_hops,
+                        #     min_final_wsol_out=1,
+                        # )
+                        # try:
+                        #     result = await simulate_arb_route(
+                        #         client=params["client"],
+                        #         payer=params["payer"],
+                        #         wsol_ata=params["wsol_ata"],
+                        #         instructions=params["instructions"],
+                        #         lookup_tables=params["lookup_tables"],
+                        #         initial_wsol_lamports=params["initial_wsol_lamports"],
+                        #         mint_to_ata=params["mint_to_ata"],
+                        #     )
+                        #     self.stdout.write(
+                        #         f"Route {index}/{len(routes)}: "
+                        #         f"gross_profit={result.get('gross_profit_lamports', 0)} "
+                        #         f"lamports, units={result.get('units_consumed', 0)}"
+                        #     )
+                        #     if result.get("error"):
+                        #         self.stderr.write(
+                        #             f"Simulation error: {result['error']}"
+                        #         )
+                        #         for log in result.get("logs", []):
+                        #             self.stderr.write(str(log))
+                        #         continue
+
+                        #     if not live_enabled or not result.get("profitable"):
+                        #         continue
+
+                        #     if execution_http_client is None:
+                        #         raise RuntimeError(
+                        #             "HTTP client is unavailable for live execution."
+                        #         )
+                        #     execution = await evaluate_and_execute_route(
+                        #         rpc_client=params["client"],
+                        #         http_client=execution_http_client,
+                        #         payer=params["payer"],
+                        #         hops=swap_hops,
+                        #         wsol_ata=params["wsol_ata"],
+                        #         mint_to_ata=params["mint_to_ata"],
+                        #         pre_trade_wsol_lamports=params["initial_wsol_lamports"],
+                        #         lookup_tables=params["lookup_tables"],
+                        #         min_net_profit_lamports=min_net_profit_lamports,
+                        #         tip_share_bps=tip_share_bps,
+                        #         max_tip_lamports=max_tip_lamports,
+                        #         live_execution_enabled=True,
+                        #         ata_setup_instructions=params["ata_setup_instructions"],
+                        #         closeable_token_accounts=params[
+                        #             "closeable_token_accounts"
+                        #         ],
+                        #     )
+                        #     self.stdout.write(
+                        #         f"Jito status={execution['status']}: "
+                        #         f"{execution['reason']}"
+                        #     )
+                        #     if execution["status"] == "SUBMITTED":
+                        #         break
+                        # finally:
+                        #     await params["client"].close()
 
                 if once:
                     return

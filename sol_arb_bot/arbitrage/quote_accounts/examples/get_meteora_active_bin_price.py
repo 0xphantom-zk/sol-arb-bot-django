@@ -1,5 +1,4 @@
 import os
-from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -44,6 +43,6 @@ def get_meteora_active_bin_price(pool_address):
 
 # if __name__ == "__main__":
 #     result = get_meteora_active_bin_price(
-#         {"pool_address": "EtPcWELeHvrwaUwESUJTtvSAtmJS4DRbqtzMcY82s58J"}
+#         "9d9mb8kooFfaD3SctgZtkxQypkshx6ezhbKio89ixyy2"
 #     )
 #     print(result)

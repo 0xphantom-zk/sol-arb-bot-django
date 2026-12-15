@@ -52,7 +52,7 @@ def get_quote(
     mint_in,
     mint_out,
     slippage_bps=50,
-    max_retries=2,
+    max_retries=3,
 ) -> SwapHop:
     api_key = os.getenv("DJANGO_API_KEY")
     if not api_key:
@@ -62,7 +62,7 @@ def get_quote(
         _respect_rate_limit()
 
         try:
-            with httpx.Client(timeout=9.0) as client:
+            with httpx.Client(timeout=6.0) as client:
                 response = client.post(
                     f"{BASE_URL}/api/v1/quote",
                     headers={"x-api-key": api_key},
@@ -130,13 +130,17 @@ def get_quote(
                         reason,
                     ) from exc
             raise RuntimeError(
-                f"HTTP {exc.response.status_code}: {exc.response.text}"
+                f"HTTP {exc.response.status_code} from quote service for "
+                f"{dex} pool {pool_address} "
+                f"({mint_in} -> {mint_out}, amount={quoted_amount_in}): "
+                f"{exc.response.text}"
             ) from exc
         except httpx.RequestError as exc:
             if attempt < max_retries:
-                print(
-                    f"Request failed, retrying, attempt {attempt + 1}/{max_retries}: {exc}"
-                )
+                backoff_ceiling = min(2.0 * (2 ** (attempt - 1)), 16.0)
+                delay = random.uniform(backoff_ceiling * 0.75, backoff_ceiling)
+                print(f"Request failed; retrying in {delay:.1f}s")
+                time.sleep(delay)
                 continue
             raise RuntimeError(
                 f"Request failed after {max_retries} attempts: {exc}"
@@ -147,11 +151,11 @@ def get_quote(
 
 # if __name__ == "__main__":
 #     result = get_quote(
-#         dex="meteora",
-#         pool_address="9VdYfkjSwaWF19CZygyG5tHmUGmfF3BhPGq7Hadxg3iP",
-#         quoted_amount_in=1000000,
-#         mint_in="GM8EysYT8NRSsoULdeYShbRsUdhoUoiB9EN4eW3YETCH",
-#         mint_out="So11111111111111111111111111111111111111112",
+#         dex="orca",
+#         pool_address="83v8iPyZihDEjDdY8RdZddyZNyUtXngz69Lgo9Kt5d6d",
+#         quoted_amount_in=100000,
+#         mint_in="So11111111111111111111111111111111111111112",
+#         mint_out="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 #         slippage_bps=50,
 #     )
 #     print(result)
