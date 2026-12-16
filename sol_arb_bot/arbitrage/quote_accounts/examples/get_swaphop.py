@@ -18,6 +18,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 # If you want to use Helius RPC directly, replace this with your Helius endpoint
 # BASE_URL = f"https://mainnet.helius-rpc.com/?api-key={os.getenv('HELIUS_API_KEY')}"
 BASE_URL = os.getenv("DEX_SERVICE_URL", "http://127.0.0.1:3001")
+REQUEST_TIMEOUT_SECONDS = float(os.getenv("DEX_SERVICE_REQUEST_TIMEOUT_SECONDS", "30"))
 
 # Helius Free: 10 req/s → leave some headroom, set minimum interval to 0.12s (≈8.3 req/s)
 MIN_INTERVAL = 0.12
@@ -52,7 +53,7 @@ def get_quote(
     mint_in,
     mint_out,
     slippage_bps=50,
-    max_retries=3,
+    max_retries=2,
 ) -> SwapHop:
     api_key = os.getenv("DJANGO_API_KEY")
     if not api_key:
@@ -62,7 +63,7 @@ def get_quote(
         _respect_rate_limit()
 
         try:
-            with httpx.Client(timeout=6.0) as client:
+            with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
                 response = client.post(
                     f"{BASE_URL}/api/v1/quote",
                     headers={"x-api-key": api_key},
@@ -105,14 +106,31 @@ def get_quote(
                 )
 
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 429 and attempt < max_retries:
-                wait = min(
-                    0.5 * 2 ** (attempt - 1) + random.random() * 0.25,
-                    1.0,
+            status = exc.response.status_code
+
+            # 1. Retry on rate limiting and transient server errors
+            if status in (429, 502, 503, 504) and attempt < max_retries:
+                retry_after = exc.response.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        wait = min(float(retry_after), 2.0)
+                    except ValueError:
+                        wait = 1.0
+                else:
+                    wait = min(
+                        0.5 * 2 ** (attempt - 1) + random.random() * 0.25,
+                        2.0,
+                    )
+                print(
+                    f"HTTP {status} from quote service; "
+                    f"waiting {wait:.2f}s, attempt {attempt}/{max_retries}"
                 )
                 time.sleep(wait)
                 continue
-            if exc.response.status_code == 422 and dex == "meteora":
+
+            # 2. Meteora: 422 with "insufficient/no executable liquidity" means
+            #    the pool has no route for this swap direction — do not retry.
+            if status == 422 and dex == "meteora":
                 try:
                     error_body = exc.response.json()
                 except ValueError:
@@ -129,17 +147,21 @@ def get_quote(
                         str(pool_address),
                         reason,
                     ) from exc
+
+            # 3. Everything else: hard failure, no retry
             raise RuntimeError(
-                f"HTTP {exc.response.status_code} from quote service for "
+                f"HTTP {status} from quote service for "
                 f"{dex} pool {pool_address} "
                 f"({mint_in} -> {mint_out}, amount={quoted_amount_in}): "
                 f"{exc.response.text}"
             ) from exc
         except httpx.RequestError as exc:
             if attempt < max_retries:
-                backoff_ceiling = min(2.0 * (2 ** (attempt - 1)), 16.0)
-                delay = random.uniform(backoff_ceiling * 0.75, backoff_ceiling)
-                print(f"Request failed; retrying in {delay:.1f}s")
+                delay = random.uniform(1.5, 2.0)  # jittered within [0.75*2, 2]
+                print(
+                    f"Request failed ({exc}); retrying in {delay:.1f}s "
+                    f"(attempt {attempt}/{max_retries})"
+                )
                 time.sleep(delay)
                 continue
             raise RuntimeError(

@@ -1,6 +1,7 @@
 # Solana DEX Quote Service
 
 HTTP quote service for:
+
 - Meteora DLMM
 - Orca Whirlpools
 - Raydium CLMM
@@ -15,6 +16,14 @@ cp .env.example .env
 ```
 
 Set `RPC_URL` to a reliable Solana mainnet RPC endpoint and set a random `DJANGO_API_KEY`.
+Set `RPC_URL` to the primary endpoint and set a random `DJANGO_API_KEY`. Optional `RPC_FALLBACK_URLS` accepts comma-separated HTTP endpoints, attempted in order after the primary. For Helius primary with Alchemy fallback:
+
+```env
+RPC_URL=https://mainnet.helius-rpc.com/?api-key=YOUR_HELIUS_API_KEY
+RPC_FALLBACK_URLS=https://solana-mainnet.g.alchemy.com/v2/YOUR_ALCHEMY_API_KEY
+```
+
+Network errors, HTTP 401/403/408/425/429, HTTP 5xx responses, and provider request timeouts trigger failover. Each HTTP attempt is limited by `RPC_REQUEST_TIMEOUT_MS` (default 10000). Check provider API keys and endpoint URLs if all configured RPCs fail. Keep provider API keys in `.env`, not source control. `WS_URL` is a separate, single WebSocket endpoint.
 
 ```bash
 npm run build

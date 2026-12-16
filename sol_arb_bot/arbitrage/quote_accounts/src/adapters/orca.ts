@@ -1,25 +1,20 @@
-import {
-  createSolanaRpc,
-  mainnet,
-  devnet,
-  address,
-  generateKeyPairSigner,
-} from "@solana/kit";
+import { address, generateKeyPairSigner } from "@solana/kit";
 import { setWhirlpoolsConfig, swapInstructions } from "@orca-so/whirlpools";
 import { DexAdapter, QuoteRequest } from "../types.js";
 import { env } from "../config.js";
 import { responseBase } from "../utils.js";
-import { rpcSlot, stringifyBigInts, metasFromInstructions } from "../solana.js";
+import {
+  orcaRpc,
+  rpcSlot,
+  stringifyBigInts,
+  metasFromInstructions,
+} from "../solana.js";
 import { orcaSwapV2PoolAccounts } from "./account-mappers.js";
 
 const ORCA_SWAP_V2_DISCRIMINATOR = Buffer.from("2b04ed0b1ac91e62", "hex");
 
 export class OrcaAdapter implements DexAdapter {
   async quote(req: QuoteRequest) {
-    const rpc = createSolanaRpc(
-      env.NETWORK === "devnet" ? devnet(env.RPC_URL) : mainnet(env.RPC_URL),
-    );
-
     // Ephemeral public identity used only while constructing instructions to obtain
     // the SDK quote and account metas. No signing or transaction submission occurs.
     const ephemeralSigner = await generateKeyPairSigner();
@@ -28,16 +23,18 @@ export class OrcaAdapter implements DexAdapter {
       env.ORCA_DEPLOYMENT === "devnet" ? "solanaDevnet" : "solanaMainnet",
     );
 
+    let instructions: any[];
+    let quote: any;
     try {
-      const { instructions, quote } = await swapInstructions(
-        rpc,
+      ({ instructions, quote } = await swapInstructions(
+        orcaRpc,
         {
           inputAmount: BigInt(req.quoted_amount_in),
           mint: address(req.mint_in),
         },
         address(req.pool_address),
         req.slippage_bps ?? 50,
-      );
+      ));
 
       console.log("[ORCA SUCCESS]", {
         pool: req.pool_address,
