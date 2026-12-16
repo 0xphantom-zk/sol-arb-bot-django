@@ -42,6 +42,7 @@ class SwapHop:
     quoted_amount_in: int
     quoted_amount_out: int
     pool_accounts: dict  # Pre-fetched vaults, tick/bin arrays, oracles, or configs
+    min_amount_out: int | None = None
 
 
 def _pubkey(value, field: str) -> Pubkey:
@@ -429,6 +430,10 @@ def compile_route_instructions(
             raise ValueError(f"Hop {idx + 1} quoted_amount_in exceeds u64.")
         if hop.quoted_amount_out < 0 or hop.quoted_amount_out >= 1 << 64:
             raise ValueError(f"Hop {idx + 1} quoted_amount_out is outside u64.")
+        if hop.min_amount_out is not None and not (
+            0 <= hop.min_amount_out <= hop.quoted_amount_out
+        ):
+            raise ValueError(f"Hop {idx + 1} min_amount_out is invalid.")
         if idx > 0 and hops[idx - 1].mint_out != hop.mint_in:
             raise ValueError(
                 f"Route is disconnected between hops {idx} and {idx + 1}: "
@@ -436,8 +441,15 @@ def compile_route_instructions(
             )
         if idx < len(hops) - 1:
             next_hop = hops[idx + 1]
-            if hop.quoted_amount_out < next_hop.quoted_amount_in:
-                raise ValueError(f"Hop {idx + 1} output is below next hop input.")
+            available_output = (
+                hop.min_amount_out
+                if hop.min_amount_out is not None
+                else hop.quoted_amount_out
+            )
+            if available_output < next_hop.quoted_amount_in:
+                raise ValueError(
+                    f"Hop {idx + 1} minimum output is below the next hop input."
+                )
 
     if min_final_wsol_out < 0 or min_final_wsol_out >= 1 << 64:
         raise ValueError("min_final_wsol_out must be a valid u64 value.")

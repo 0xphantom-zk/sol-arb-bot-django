@@ -6,6 +6,7 @@ import httpx
 from asgiref.sync import sync_to_async
 from django.core.management.base import BaseCommand, CommandError
 from dotenv import load_dotenv
+from solana.exceptions import SolanaRpcException
 
 from arbitrage.quote_accounts.examples.get_swaphop import QuoteLiquidityError, get_quote
 from arbitrage.routes import find_three_hop_routes, find_two_hop_routes
@@ -17,7 +18,12 @@ from arbitrage.services.init_setup import (
     prepare_simulation_params,
 )
 from arbitrage.services.jito_bundle import evaluate_and_execute_route
+from arbitrage.services.lookup_tables import close_lookup_tables
 from arbitrage.services.simulate_execute import simulate_arb_route
+
+load_dotenv()
+
+default_route_slippage_bps = int(os.getenv("DEFAULT_ROUTE_SLIPPAGE_BPS", "150"))
 
 
 @sync_to_async
@@ -27,9 +33,19 @@ def _find_candidate_routes(limit: int) -> list[dict[str, Any]]:
     return [route for route in routes if route.get("difference") > 0]
 
 
+def _minimum_output(hop: SwapHop) -> int:
+    if (
+        hop.min_amount_out is None
+        or not 0 < hop.min_amount_out <= hop.quoted_amount_out
+    ):
+        raise CommandError(f"Quote for {hop.pool_address} has no valid min_amount_out.")
+    return hop.min_amount_out
+
+
 def _route_swap_hops(
     route: dict[str, Any],
     trade_size_lamports: int,
+    slippage_bps: int = default_route_slippage_bps,
 ) -> tuple[list[SwapHop], int]:
 
     swap_hops = []
@@ -43,17 +59,17 @@ def _route_swap_hops(
             trade_size_lamports,
             route.get("start_mint"),
             route.get("middle_mint"),
-            slippage_bps=50,
+            slippage_bps=slippage_bps,
         )
         second_swap_hops = get_quote(
             second_pool.dex_type,
             second_pool.pool_address,
-            first_swap_hops.quoted_amount_out,
+            _minimum_output(first_swap_hops),
             route.get("middle_mint"),
             route.get("end_mint"),
-            slippage_bps=50,
+            slippage_bps=slippage_bps,
         )
-        profit = second_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
+        profit = _minimum_output(second_swap_hops) - first_swap_hops.quoted_amount_in
         if profit <= 0:
             return [], profit
         swap_hops = [first_swap_hops, second_swap_hops]
@@ -68,25 +84,25 @@ def _route_swap_hops(
             trade_size_lamports,
             route.get("start_mint"),
             route.get("middle_mint"),
-            slippage_bps=50,
+            slippage_bps=slippage_bps,
         )
         second_swap_hops = get_quote(
             second_pool.dex_type,
             second_pool.pool_address,
-            first_swap_hops.quoted_amount_out,
+            _minimum_output(first_swap_hops),
             route.get("middle_mint"),
             route.get("middle_2_mint"),
-            slippage_bps=50,
+            slippage_bps=slippage_bps,
         )
         third_swap_hops = get_quote(
             third_pool.dex_type,
             third_pool.pool_address,
-            second_swap_hops.quoted_amount_out,
+            _minimum_output(second_swap_hops),
             route.get("middle_2_mint"),
             route.get("end_mint"),
-            slippage_bps=50,
+            slippage_bps=slippage_bps,
         )
-        profit = third_swap_hops.quoted_amount_out - first_swap_hops.quoted_amount_in
+        profit = _minimum_output(third_swap_hops) - first_swap_hops.quoted_amount_in
         if profit <= 0:
             return [], profit
         swap_hops = [first_swap_hops, second_swap_hops, third_swap_hops]
@@ -119,6 +135,12 @@ class Command(BaseCommand):
             help="Input size per route in lamports (default: 0.1 SOL).",
         )
         parser.add_argument(
+            "--slippage-bps",
+            type=int,
+            default=default_route_slippage_bps,
+            help="Per-hop slippage tolerance in basis points (default: 150 = 1.5%).",
+        )
+        parser.add_argument(
             "--min-net-profit-lamports",
             type=int,
             default=int(os.getenv("MIN_NET_PROFIT_LAMPORTS", "10000")),
@@ -146,6 +168,8 @@ class Command(BaseCommand):
             raise CommandError("--interval and --limit must be positive.")
         if options["trade_size_lamports"] <= 0:
             raise CommandError("--trade-size-lamports must be positive.")
+        if not 0 <= options["slippage_bps"] <= 10_000:
+            raise CommandError("--slippage-bps must be between 0 and 10000.")
         if options["min_net_profit_lamports"] < 0:
             raise CommandError("--min-net-profit-lamports cannot be negative.")
         if not 0 <= options["tip_share_bps"] <= 10_000:
@@ -176,6 +200,7 @@ class Command(BaseCommand):
                     interval=options["interval"],
                     limit=options["limit"],
                     trade_size_lamports=options["trade_size_lamports"],
+                    slippage_bps=options["slippage_bps"],
                     quote_service_url=(
                         os.getenv("QUOTE_SERVICE_URL", "").strip()
                         or "http://127.0.0.1:8090"
@@ -187,7 +212,50 @@ class Command(BaseCommand):
                 )
             )
         except KeyboardInterrupt:
-            self.stdout.write("Simulation bot stopped.")
+            self.stdout.write(
+                self.style.WARNING(
+                    "Ctrl+C received. Cleaning up empty token accounts and lookup tables."
+                )
+            )
+            try:
+                asyncio.run(
+                    self._cleanup_after_interrupt(
+                        rpc_url=rpc_url,
+                        private_key=private_key,
+                        alt_addresses=alt_addresses,
+                    )
+                )
+            except Exception as exc:
+                self.stderr.write(
+                    self.style.ERROR(f"Shutdown cleanup did not complete: {exc}")
+                )
+                raise CommandError("Shutdown cleanup did not complete.") from exc
+            self.stdout.write("Simulation bot stopped after cleanup.")
+
+    async def _cleanup_after_interrupt(
+        self,
+        *,
+        rpc_url: str,
+        private_key: str,
+        alt_addresses: list[str],
+    ) -> None:
+        ata_cleanup = await close_empty_atas(
+            rpc_url=rpc_url,
+            private_key_base58=private_key,
+        )
+        self.stdout.write(self.style.SUCCESS(f"ATA cleanup: {ata_cleanup}"))
+
+        if alt_addresses:
+            self.stdout.write(
+                "Closing configured lookup tables. Active tables may require "
+                "a cooldown of several minutes before rent can be reclaimed."
+            )
+        alt_cleanup = await close_lookup_tables(
+            rpc_url=rpc_url,
+            private_key_base58=private_key,
+            alt_addresses=alt_addresses,
+        )
+        self.stdout.write(self.style.SUCCESS(f"ALT cleanup: {alt_cleanup}"))
 
     async def _run(
         self,
@@ -199,6 +267,7 @@ class Command(BaseCommand):
         interval: float,
         limit: int,
         trade_size_lamports: int,
+        slippage_bps: int,
         quote_service_url: str,
         live_enabled: bool,
         min_net_profit_lamports: int,
@@ -237,6 +306,7 @@ class Command(BaseCommand):
                             swap_hops, profit = await sync_to_async(_route_swap_hops)(
                                 route,
                                 trade_size_lamports,
+                                slippage_bps,
                             )
                         except QuoteLiquidityError as exc:
                             self.stderr.write(
@@ -272,16 +342,31 @@ class Command(BaseCommand):
                                 f"Skipping route {index}/{len(routes)}: {exc}"
                             )
                             continue
-                        try:
-                            result = await simulate_arb_route(
-                                client=params["client"],
-                                payer=params["payer"],
-                                wsol_ata=params["wsol_ata"],
-                                instructions=params["instructions"],
-                                lookup_tables=params["lookup_tables"],
-                                initial_wsol_lamports=params["initial_wsol_lamports"],
-                                mint_to_ata=params["mint_to_ata"],
+                        except SolanaRpcException as exc:
+                            self.stderr.write(
+                                f"Skipping route {index}/{len(routes)}: "
+                                f"RPC setup request failed: {exc}"
                             )
+                            continue
+                        try:
+                            try:
+                                result = await simulate_arb_route(
+                                    client=params["client"],
+                                    payer=params["payer"],
+                                    wsol_ata=params["wsol_ata"],
+                                    instructions=params["instructions"],
+                                    lookup_tables=params["lookup_tables"],
+                                    initial_wsol_lamports=params[
+                                        "initial_wsol_lamports"
+                                    ],
+                                    mint_to_ata=params["mint_to_ata"],
+                                )
+                            except SolanaRpcException as exc:
+                                self.stderr.write(
+                                    f"Skipping route {index}/{len(routes)}: "
+                                    f"RPC simulation request failed: {exc}"
+                                )
+                                continue
                             self.stdout.write(
                                 f"Route {index}/{len(routes)}: "
                                 f"gross_profit={result.get('gross_profit_lamports', 0)} "
@@ -315,10 +400,6 @@ class Command(BaseCommand):
                                 tip_share_bps=tip_share_bps,
                                 max_tip_lamports=max_tip_lamports,
                                 live_execution_enabled=True,
-                                ata_setup_instructions=params["ata_setup_instructions"],
-                                closeable_token_accounts=params[
-                                    "closeable_token_accounts"
-                                ],
                             )
                             self.stdout.write(
                                 f"Jito status={execution['status']}: "

@@ -148,7 +148,6 @@ async def evaluate_and_execute_route(
     tip_share_bps: int = 4_000,
     max_tip_lamports: int = 5_000_000,
     live_execution_enabled: bool = False,
-    ata_setup_instructions: list[Instruction] | None = None,
     closeable_token_accounts: list[tuple[Pubkey, Pubkey]] | None = None,
 ) -> dict:
     """
@@ -167,7 +166,6 @@ async def evaluate_and_execute_route(
     )
 
     owner = payer.pubkey()
-    ata_setup_instructions = ata_setup_instructions or []
     closeable_token_accounts = closeable_token_accounts or []
 
     if hops[0].mint_in not in mint_to_ata or hops[-1].mint_out not in mint_to_ata:
@@ -193,7 +191,6 @@ async def evaluate_and_execute_route(
     sim_ixs = [
         set_compute_unit_limit(MAX_COMPUTE_UNITS),
         set_compute_unit_price(0),
-        *ata_setup_instructions,
         *sim_swap_ixs,
     ]
     sim_msg = MessageV0.try_compile(owner, sim_ixs, lookup_tables, blockhash)
@@ -299,7 +296,6 @@ async def evaluate_and_execute_route(
     close_sim_ixs = [
         set_compute_unit_limit(MAX_COMPUTE_UNITS),
         set_compute_unit_price(0),
-        *ata_setup_instructions,
         *sim_swap_ixs,
         *close_instructions,
     ]
@@ -342,7 +338,6 @@ async def evaluate_and_execute_route(
     final_ixs = [
         set_compute_unit_limit(tight_cu_limit),
         set_compute_unit_price(0),
-        *ata_setup_instructions,
         *final_swap_ixs,
         *close_instructions,
         transfer(

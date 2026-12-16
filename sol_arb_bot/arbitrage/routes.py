@@ -2,13 +2,11 @@ import os
 from collections import defaultdict
 
 # from typing import Any
-
 # import httpx
 from django.db.models import Q
 from dotenv import load_dotenv
 
 # from solders.pubkey import Pubkey
-
 # from .dex_builders import SwapHop, normalize_raydium_dex
 from pools.models import LiquidityPool
 
@@ -66,7 +64,7 @@ def get_net_pool_rate(pool, from_mint, to_mint):
     fee_bps = float(pool.fee_bps or 0)
     fee_fraction = fee_bps / 100
 
-    return gross_rate * (1.0 - fee_fraction - 0.005)
+    return gross_rate * (1.0 - fee_fraction - 0.015)
 
 
 def find_two_hop_routes(limit=100):

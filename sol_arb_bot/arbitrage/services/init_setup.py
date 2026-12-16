@@ -26,6 +26,7 @@ TOKEN_2022_PROGRAM_ID = Pubkey.from_string(
 
 MAX_TX_BYTES = 1232
 DEFAULT_COMPUTE_UNIT_LIMIT = 1_400_000
+RPC_TIMEOUT_SECONDS = 30.0
 
 
 class InsufficientWsolBalanceError(RuntimeError):
@@ -140,7 +141,11 @@ async def load_wallet_and_atas(
     routes: list[dict[str, Any]],
 ) -> tuple[Keypair, dict[Pubkey, Pubkey]]:
     owner = Keypair.from_base58_string(private_key_base58)
-    client = AsyncClient(rpc_url, commitment=Confirmed)
+    client = AsyncClient(
+        rpc_url,
+        commitment=Confirmed,
+        timeout=RPC_TIMEOUT_SECONDS,
+    )
 
     try:
         mints = extract_mints_from_routes(routes)
@@ -168,7 +173,7 @@ async def prepare_simulation_params(
     if compute_unit_limit <= 0:
         raise ValueError("compute_unit_limit must be positive.")
 
-    client = AsyncClient(rpc_url)
+    client = AsyncClient(rpc_url, timeout=RPC_TIMEOUT_SECONDS)
     try:
         payer = Keypair.from_base58_string(private_key_base58)
         owner = payer.pubkey()
@@ -249,7 +254,11 @@ async def close_empty_atas(
     """
     payer = Keypair.from_base58_string(private_key_base58)
     owner = payer.pubkey()
-    client = AsyncClient(rpc_url, commitment=Confirmed)
+    client = AsyncClient(
+        rpc_url,
+        commitment=Confirmed,
+        timeout=RPC_TIMEOUT_SECONDS,
+    )
 
     keep_mints = set(keep_mints or set())
     keep_mints.add(WRAPPED_SOL_MINT)  # always keep wSOL ATA

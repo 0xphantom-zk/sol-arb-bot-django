@@ -27,7 +27,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/sol_arb_bot/manage.py",
       "cwd": "${workspaceFolder}/sol_arb_bot",
-      "args": ["simulate_execute_bot"],
+      "args": ["simulate_execute_bot", "--live"],
       "django": true,
       "justMyCode": true
     }

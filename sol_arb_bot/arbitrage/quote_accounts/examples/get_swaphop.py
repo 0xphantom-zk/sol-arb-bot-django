@@ -103,6 +103,7 @@ def get_quote(
                     quoted_amount_in=int(quote["quoted_amount_in"]),
                     quoted_amount_out=int(quote["quoted_amount_out"]),
                     pool_accounts=quote["pool_accounts"],
+                    min_amount_out=int(quote["min_amount_out"]),
                 )
 
         except httpx.HTTPStatusError as exc:
