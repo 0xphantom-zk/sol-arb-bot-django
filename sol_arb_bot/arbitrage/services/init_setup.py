@@ -18,6 +18,7 @@ from spl.token.instructions import (
 from spl.token.models import CloseAccountParams
 
 from .dex_builders import SwapHop, compile_route_instructions
+from .lookup_tables import collect_lookup_table_accounts, ensure_lookup_tables
 
 TOKEN_2022_PROGRAM_ID = Pubkey.from_string(
     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
@@ -25,6 +26,10 @@ TOKEN_2022_PROGRAM_ID = Pubkey.from_string(
 
 MAX_TX_BYTES = 1232
 DEFAULT_COMPUTE_UNIT_LIMIT = 1_400_000
+
+
+class InsufficientWsolBalanceError(RuntimeError):
+    """Raised when a route requires more wSOL than the wallet currently holds."""
 
 
 def extract_mints_from_routes(routes: list[dict[str, Any]]) -> set[Pubkey]:
@@ -168,17 +173,6 @@ async def prepare_simulation_params(
         payer = Keypair.from_base58_string(private_key_base58)
         owner = payer.pubkey()
 
-        # Optional: load lookup tables if provided. Adjust import/path as needed.
-        lookup_tables = []
-        if alt_addresses:
-            try:
-                from .lookup_tables import load_lookup_tables  # type: ignore
-
-                alt_pubkeys = [Pubkey.from_string(address) for address in alt_addresses]
-                lookup_tables = await load_lookup_tables(client, alt_pubkeys)
-            except ImportError:
-                lookup_tables = []
-
         mints_to_check: set[Pubkey] = {WRAPPED_SOL_MINT}
         if token_mints:
             mints_to_check.update(token_mints)
@@ -189,11 +183,19 @@ async def prepare_simulation_params(
 
         mint_to_ata = await ensure_mint_atas(client, payer, list(mints_to_check))
         wsol_ata = mint_to_ata[WRAPPED_SOL_MINT]
-
-        if swap_hops:
-            initial_wsol_lamports = sum(hop.quoted_amount_in for hop in swap_hops[:1])
-        else:
-            initial_wsol_lamports = 0
+        wsol_balance = await client.get_token_account_balance(
+            wsol_ata,
+            commitment=Confirmed,
+        )
+        initial_wsol_lamports = int(wsol_balance.value.amount)
+        if (
+            swap_hops
+            and swap_hops[0].quoted_amount_in > initial_wsol_lamports
+        ):
+            raise InsufficientWsolBalanceError(
+                f"route requires {swap_hops[0].quoted_amount_in} lamports of wSOL, "
+                f"but the wallet has {initial_wsol_lamports}."
+            )
 
         if swap_hops is not None:
             swap_instructions = compile_route_instructions(
@@ -204,6 +206,14 @@ async def prepare_simulation_params(
             )
         else:
             swap_instructions = route_swap_instructions or []
+
+        lookup_accounts = collect_lookup_table_accounts(swap_instructions)
+        lookup_tables = await ensure_lookup_tables(
+            client,
+            payer,
+            alt_addresses,
+            lookup_accounts,
+        )
 
         instructions = [
             set_compute_unit_limit(compute_unit_limit),

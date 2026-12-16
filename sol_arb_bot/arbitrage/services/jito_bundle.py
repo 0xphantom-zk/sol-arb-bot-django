@@ -204,10 +204,9 @@ async def evaluate_and_execute_route(
         sig_verify=False,
         replace_recent_blockhash=True,
         commitment=Processed,
-        # solana-py expects base58-encoded strings here, not Pubkey objects.
         accounts_addresses=[
-            str(wsol_ata),
-            *(str(account) for account, _ in closeable_token_accounts),
+            wsol_ata,
+            *(account for account, _ in closeable_token_accounts),
         ],
         accounts_encoding="base64",
     )

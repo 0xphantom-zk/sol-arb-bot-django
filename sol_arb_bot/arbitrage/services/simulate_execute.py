@@ -61,7 +61,7 @@ async def simulate_arb_route(
         sig_verify=False,
         replace_recent_blockhash=True,
         commitment=Processed,
-        accounts_addresses=[str(wsol_ata)],
+        accounts_addresses=[wsol_ata],
         accounts_encoding="base64",
     )
     result = response.value

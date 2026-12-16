@@ -10,6 +10,9 @@ from spl.token.constants import TOKEN_PROGRAM_ID, WRAPPED_SOL_MINT
 METEORA_DLMM_PROGRAM_ID = Pubkey.from_string(
     "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo"
 )
+METEORA_MEMO_PROGRAM_ID = Pubkey.from_string(
+    "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+)
 ORCA_WHIRLPOOL_PROGRAM_ID = Pubkey.from_string(
     "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc"
 )
@@ -75,9 +78,14 @@ def build_meteora_dlmm_swap_ix(
     user_token_out: Pubkey,
     min_amount_out: int,
 ) -> Instruction:
-    # Anchor discriminator for Meteora DLMM `swap`: sha256("global:swap")[:8]
-    discriminator = bytes.fromhex("f8c69e91e17587c8")
-    data = discriminator + struct.pack("<QQ", hop.quoted_amount_in, min_amount_out)
+    # swap2 supports Token-2022 and serializes an empty remaining-accounts list.
+    discriminator = bytes.fromhex("414b3f4ceb5b5b88")
+    data = discriminator + struct.pack(
+        "<QQI",
+        hop.quoted_amount_in,
+        min_amount_out,
+        0,
+    )
 
     p = hop.pool_accounts
     metas = [
@@ -125,6 +133,7 @@ def build_meteora_dlmm_swap_ix(
             is_signer=False,
             is_writable=False,
         ),
+        AccountMeta(METEORA_MEMO_PROGRAM_ID, is_signer=False, is_writable=False),
         AccountMeta(
             _pool_account(p, "event_authority"), is_signer=False, is_writable=False
         ),
