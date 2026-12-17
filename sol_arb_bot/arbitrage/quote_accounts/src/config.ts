@@ -1,5 +1,13 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../..",
+);
+dotenv.config({ path: path.join(repoRoot, ".env") });
 
 const schema = z.object({
   NODE_ENV: z

@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from arbitrage.services.dex_builders import SwapHop
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 # If you want to use Helius RPC directly, replace this with your Helius endpoint
 # BASE_URL = f"https://mainnet.helius-rpc.com/?api-key={os.getenv('HELIUS_API_KEY')}"

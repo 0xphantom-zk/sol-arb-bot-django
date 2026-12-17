@@ -5,7 +5,6 @@ import httpx
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[4] / ".env")
-load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 BASE_URL = os.getenv("DEX_SERVICE_URL", "http://127.0.0.1:3001")
 REQUEST_TIMEOUT_SECONDS = 9.0
