@@ -30,7 +30,7 @@ default_route_slippage_bps = int(os.getenv("DEFAULT_ROUTE_SLIPPAGE_BPS", "150"))
 def _find_candidate_routes(limit: int) -> list[dict[str, Any]]:
     routes = find_two_hop_routes(limit=limit) + find_three_hop_routes(limit=limit)
     routes.sort(key=lambda route: route.get("difference", 0), reverse=True)
-    return [route for route in routes if route.get("difference") > 0]
+    return [route for route in routes if route.get("difference") > 0.03]
 
 
 def _minimum_output(hop: SwapHop) -> int:
@@ -126,7 +126,7 @@ class Command(BaseCommand):
             action="store_true",
             help="Allow Jito submission (also requires BOT_ENABLE_LIVE_EXECUTION=true).",
         )
-        parser.add_argument("--interval", type=float, default=20)
+        parser.add_argument("--interval", type=float, default=10)
         parser.add_argument("--limit", type=int, default=10)
         parser.add_argument(
             "--trade-size-lamports",
@@ -300,6 +300,8 @@ class Command(BaseCommand):
 
                 if not routes:
                     self.stdout.write("No candidate routes found.")
+                    await asyncio.sleep(1)
+                    continue
                 else:
                     for index, route in enumerate(routes, start=1):
                         try:
