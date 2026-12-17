@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import os
 from typing import Any
 
@@ -12,12 +13,17 @@ from arbitrage.quote_accounts.examples.get_swaphop import QuoteLiquidityError, g
 from arbitrage.routes import find_three_hop_routes, find_two_hop_routes
 from arbitrage.services.dex_builders import SwapHop
 from arbitrage.services.init_setup import (
+    AtaCleanupScanError,
     InsufficientWsolBalanceError,
     close_empty_atas,
+    get_wsol_balance,
     load_wallet_and_atas,
     prepare_simulation_params,
 )
-from arbitrage.services.jito_bundle import evaluate_and_execute_route
+from arbitrage.services.jito_bundle import (
+    check_bundle_status,
+    evaluate_and_execute_route,
+)
 from arbitrage.services.lookup_tables import close_lookup_tables
 from arbitrage.services.simulate_execute import simulate_arb_route
 
@@ -38,7 +44,7 @@ def _minimum_output(hop: SwapHop) -> int:
         hop.min_amount_out is None
         or not 0 < hop.min_amount_out <= hop.quoted_amount_out
     ):
-        raise CommandError(f"Quote for {hop.pool_address} has no valid min_amount_out.")
+        raise RuntimeError(f"Quote for {hop.pool_address} has no valid min_amount_out.")
     return hop.min_amount_out
 
 
@@ -131,7 +137,7 @@ class Command(BaseCommand):
         parser.add_argument(
             "--trade-size-lamports",
             type=int,
-            default=int(os.getenv("TRADE_SIZE_LAMPORTS", "100000000")),
+            default=int(os.getenv("TRADE_SIZE_LAMPORTS", "1000000000")),
             help="Input size per route in lamports (default: 0.1 SOL).",
         )
         parser.add_argument(
@@ -257,6 +263,24 @@ class Command(BaseCommand):
         )
         self.stdout.write(self.style.SUCCESS(f"ALT cleanup: {alt_cleanup}"))
 
+    async def _cleanup_periodic_atas(
+        self,
+        *,
+        rpc_url: str,
+        private_key: str,
+    ) -> None:
+        try:
+            cleanup = await close_empty_atas(
+                rpc_url=rpc_url,
+                private_key_base58=private_key,
+            )
+        except AtaCleanupScanError as exc:
+            self.stderr.write(
+                self.style.WARNING(f"ATA cleanup skipped; will retry next cycle: {exc}")
+            )
+            return
+        self.stdout.write(self.style.SUCCESS(f"ATA cleanup: {cleanup}"))
+
     async def _run(
         self,
         *,
@@ -274,8 +298,9 @@ class Command(BaseCommand):
         tip_share_bps: int,
         max_tip_lamports: int,
     ) -> None:
-        quote_http_client = httpx.AsyncClient(timeout=5.0)
-        execution_http_client = httpx.AsyncClient(timeout=2.5) if live_enabled else None
+        quote_http_client = httpx.AsyncClient(timeout=4.0)
+        execution_http_client = httpx.AsyncClient(timeout=8.0) if live_enabled else None
+        bundle_results = []
         try:
             while True:
                 routes = await _find_candidate_routes(limit * 10)
@@ -305,9 +330,12 @@ class Command(BaseCommand):
                 else:
                     for index, route in enumerate(routes, start=1):
                         try:
+                            # get the current wsol balance for the payer account
+                            wsol_balance = await get_wsol_balance(rpc_url, private_key)
+                            trade_lamports = min(trade_size_lamports, wsol_balance)
                             swap_hops, profit = await sync_to_async(_route_swap_hops)(
                                 route,
-                                trade_size_lamports,
+                                trade_lamports,
                                 slippage_bps,
                             )
                         except QuoteLiquidityError as exc:
@@ -405,10 +433,41 @@ class Command(BaseCommand):
                             )
                             self.stdout.write(
                                 f"Jito status={execution['status']}: "
-                                f"{execution['reason']}"
+                                f"{execution.get('bundle_id')}"
                             )
                             if execution["status"] == "SUBMITTED":
-                                break
+                                bundle_results.append(
+                                    {
+                                        "bundle_id": execution["bundle_id"],
+                                        "submitted_at": datetime.datetime.fromisoformat(
+                                            execution["submitted_at"]
+                                        ),
+                                        "net_profit": execution.get("net_profit"),
+                                    }
+                                )
+                                now_time = datetime.datetime.now().astimezone()
+                                for each_bundle in bundle_results.copy():
+                                    if (
+                                        now_time - each_bundle["submitted_at"]
+                                    ).total_seconds() > 300:
+                                        bundle_status = check_bundle_status(
+                                            each_bundle["bundle_id"]
+                                        )
+                                        if bundle_status is None:
+                                            self.stdout.write(
+                                                f"Bundle {each_bundle['bundle_id']} "
+                                                "is not visible yet; will check again."
+                                            )
+                                            continue
+                                        self.stdout.write(
+                                            f"Bundle {bundle_status['bundle_id']} "
+                                            f"submitted_at={each_bundle['submitted_at']}: "
+                                            f"net_profit={each_bundle['net_profit']} "
+                                            f"confirmation_status={bundle_status['confirmation_status']}"
+                                            f" err={bundle_status['err']}"
+                                            f"transactions={bundle_status['transactions']}"
+                                        )
+                                        bundle_results.remove(each_bundle)
                         finally:
                             await params["client"].close()
 
@@ -416,11 +475,10 @@ class Command(BaseCommand):
                     return
                 await asyncio.sleep(interval)
 
-                cleanup = await close_empty_atas(
+                await self._cleanup_periodic_atas(
                     rpc_url=rpc_url,
-                    private_key_base58=private_key,
+                    private_key=private_key,
                 )
-                self.stdout.write(self.style.SUCCESS(f"ATA cleanup: {cleanup}"))
         finally:
             await quote_http_client.aclose()
             if execution_http_client is not None:

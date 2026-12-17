@@ -16,6 +16,7 @@ MIN_TVL = float(os.getenv("MIN_TVL", 5000))
 MIN_VOLUME_24H = float(os.getenv("MIN_VOLUME_24H", 0))
 SOL_MINT = os.getenv("WSOL_MINT", "So11111111111111111111111111111111111111112")
 START_AMOUNT = float(os.getenv("START_AMOUNT", 1.0))
+DEFAULT_ROUTE_SLIPPAGE_BPS = float(os.getenv("DEFAULT_ROUTE_SLIPPAGE_BPS", 150)) / 10000
 
 
 def build_graph():
@@ -64,7 +65,7 @@ def get_net_pool_rate(pool, from_mint, to_mint):
     fee_bps = float(pool.fee_bps or 0)
     fee_fraction = fee_bps / 100
 
-    return gross_rate * (1.0 - fee_fraction - 0.015)
+    return gross_rate * (1.0 - fee_fraction - DEFAULT_ROUTE_SLIPPAGE_BPS)
 
 
 def find_two_hop_routes(limit=100):

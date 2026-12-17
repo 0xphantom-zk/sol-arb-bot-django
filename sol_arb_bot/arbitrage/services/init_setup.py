@@ -1,7 +1,9 @@
+import asyncio
 from typing import Any
 
 from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Confirmed
+from solana.rpc.core import RPCException
 from solana.rpc.models import TokenAccountOpts
 from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
 from solders.instruction import Instruction
@@ -20,6 +22,9 @@ from spl.token.models import CloseAccountParams
 from .dex_builders import SwapHop, compile_route_instructions
 from .lookup_tables import collect_lookup_table_accounts, ensure_lookup_tables
 
+# WSOL native mint address
+NATIVE_MINT = Pubkey.from_string("So11111111111111111111111111111111111111112")
+
 TOKEN_2022_PROGRAM_ID = Pubkey.from_string(
     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
 )
@@ -31,6 +36,29 @@ RPC_TIMEOUT_SECONDS = 30.0
 
 class InsufficientWsolBalanceError(RuntimeError):
     """Raised when a route requires more wSOL than the wallet currently holds."""
+
+
+class AtaCleanupScanError(RuntimeError):
+    """Raised when the wallet's token accounts cannot be scanned for cleanup."""
+
+
+async def _fetch_token_accounts_by_owner(
+    client: AsyncClient,
+    owner: Pubkey,
+    opts: TokenAccountOpts,
+):
+    for attempt in range(3):
+        try:
+            return await client.get_token_accounts_by_owner_json_parsed(
+                owner, opts, commitment=Confirmed
+            )
+        except RPCException as exc:
+            if attempt == 2:
+                raise AtaCleanupScanError(
+                    "Token-account scan failed after 3 RPC attempts."
+                ) from exc
+            await asyncio.sleep(0.5 * (2**attempt))
+    raise AtaCleanupScanError("Token-account scan exhausted its retry attempts.")
 
 
 def extract_mints_from_routes(routes: list[dict[str, Any]]) -> set[Pubkey]:
@@ -193,10 +221,7 @@ async def prepare_simulation_params(
             commitment=Confirmed,
         )
         initial_wsol_lamports = int(wsol_balance.value.amount)
-        if (
-            swap_hops
-            and swap_hops[0].quoted_amount_in > initial_wsol_lamports
-        ):
+        if swap_hops and swap_hops[0].quoted_amount_in > initial_wsol_lamports:
             raise InsufficientWsolBalanceError(
                 f"route requires {swap_hops[0].quoted_amount_in} lamports of wSOL, "
                 f"but the wallet has {initial_wsol_lamports}."
@@ -268,9 +293,7 @@ async def close_empty_atas(
         ata_entries: list[dict[str, Any]] = []
         for program_id in (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID):
             opts = TokenAccountOpts(program_id=program_id)
-            resp = await client.get_token_accounts_by_owner_json_parsed(
-                owner, opts, commitment=Confirmed
-            )
+            resp = await _fetch_token_accounts_by_owner(client, owner, opts)
             for item in resp.value:
                 ata_entries.append(
                     {
@@ -350,3 +373,31 @@ async def close_empty_atas(
 
     finally:
         await client.close()
+
+
+async def get_wsol_balance(rpc_url: str, private_key: str | bytes) -> int:
+    """Return the wallet's WSOL balance in raw lamports."""
+    # 1. Load keypair from private key
+    if isinstance(private_key, str):
+        keypair = Keypair.from_base58_string(private_key)
+    else:
+        keypair = Keypair.from_bytes(private_key)
+
+    owner = keypair.pubkey()
+
+    # 2. Calculate WSOL associated token account address
+    wsol_ata = get_associated_token_address(
+        owner=owner,
+        mint=NATIVE_MINT,
+        token_program_id=TOKEN_PROGRAM_ID,
+    )
+
+    # 3. Query token account balance
+    async with AsyncClient(rpc_url) as client:
+        try:
+            resp = await client.get_token_account_balance(wsol_ata)
+            return int(resp.value.amount)
+        except Exception as e:
+            # If the token account does not exist, the wallet has no WSOL
+            print(f"Failed to query WSOL balance (account may not exist): {e}")
+            return 0

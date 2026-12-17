@@ -1,10 +1,14 @@
-from unittest.mock import patch
+from datetime import timedelta
+from io import StringIO
+from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 
 from .fetchers.meteora import MeteoraFetcher
 from .fetchers.orca import OrcaFetcher
 from .fetchers.raydium import RaydiumFetcher, normalize_raydium_dex
+from .management.commands.sync_pools import Command as SyncPoolsCommand
 from .models import LiquidityPool
 
 
@@ -132,3 +136,86 @@ class PoolIndexDexTypeTests(TestCase):
 
         self.assertContains(response, "0.0000004000")
         self.assertContains(response, 'value="10"')
+
+
+class SyncPoolsCommandTests(TestCase):
+    def make_pool(self, dex, pool_address):
+        return {
+            "dex": dex,
+            "dex_type": dex.lower(),
+            "pool_address": pool_address,
+            "pair_name": "SOL/USDC",
+            "token_a_mint": "mint-a",
+            "token_b_mint": "mint-b",
+            "price": 1.0,
+            "tvl": 10_000,
+            "volume_24h": 1_000,
+            "fee_bps": 25,
+        }
+
+    def make_fetchers(self, *, failing_dex=None):
+        fetchers = {}
+        for dex in ("METEORA", "ORCA", "RAYDIUM"):
+            fetcher = Mock()
+            if dex == failing_dex:
+                fetcher.fetch_pools.side_effect = RuntimeError("fetch failed")
+            else:
+                fetcher.fetch_pools.return_value = [
+                    self.make_pool(dex, f"{dex.lower()}-pool")
+                ]
+            fetchers[dex] = fetcher
+        return fetchers
+
+    def make_stale_pool(self):
+        pool = LiquidityPool.objects.create(
+            dex="ORCA",
+            dex_type="orca",
+            pool_address="stale-pool",
+            pair_name="OLD/USDC",
+            token_a_mint="old-mint",
+            token_b_mint="mint-b",
+        )
+        LiquidityPool.objects.filter(pk=pool.pk).update(
+            updated_at=timezone.now() - timedelta(days=1)
+        )
+        return pool
+
+    def run_one_cycle(self, fetchers, command):
+        with (
+            patch(
+                "pools.management.commands.sync_pools.DEX_REGISTRY",
+                fetchers,
+            ),
+            patch(
+                "pools.management.commands.sync_pools.time.sleep",
+                side_effect=KeyboardInterrupt,
+            ),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                command.handle()
+
+    def test_deletes_pools_not_updated_after_all_three_dexes_succeed(self):
+        stale_pool = self.make_stale_pool()
+        fetchers = self.make_fetchers()
+        command = SyncPoolsCommand(stdout=StringIO())
+
+        self.run_one_cycle(fetchers, command)
+
+        self.assertFalse(LiquidityPool.objects.filter(pk=stale_pool.pk).exists())
+        self.assertEqual(LiquidityPool.objects.count(), 3)
+        self.assertIn("Removed 1 stale pools", command.stdout.getvalue())
+        self.assertIn("Total pool fetch/save time:", command.stdout.getvalue())
+        self.assertIn("seconds.", command.stdout.getvalue())
+
+    def test_retains_stale_pools_when_any_dex_fetch_fails(self):
+        stale_pool = self.make_stale_pool()
+        fetchers = self.make_fetchers(failing_dex="ORCA")
+        command = SyncPoolsCommand(stdout=StringIO())
+
+        self.run_one_cycle(fetchers, command)
+
+        self.assertTrue(LiquidityPool.objects.filter(pk=stale_pool.pk).exists())
+        self.assertIn(
+            "Skipping stale-pool cleanup",
+            command.stdout.getvalue(),
+        )

@@ -1,10 +1,11 @@
 import base64
 import math
-import os
 import random
+from datetime import datetime
 from typing import Any
 
 import httpx
+import requests
 from solana.rpc.async_api import AsyncClient
 from solana.rpc.commitment import Processed
 from solders.address_lookup_table_account import AddressLookupTableAccount
@@ -20,10 +21,11 @@ from spl.token.models import CloseAccountParams
 
 from .dex_builders import SwapHop, compile_route_instructions
 
-JITO_BLOCK_ENGINE_URL = os.environ.get(
-    "JITO_BLOCK_ENGINE_URL",
-    "https://mainnet.block-engine.jito.wtf/api/v1/bundles",
-)
+JITO_BLOCK_ENGINE_URL = "https://mainnet.block-engine.jito.wtf/api/v1/bundles"
+
+JITO_STATUS_URL = "https://mainnet.block-engine.jito.wtf/api/v1/getBundleStatuses"
+
+JITO_TEST_URL = "http://localhost:8899"
 
 # Jito documents these as its eight tip accounts. They can also be fetched
 # dynamically with the getTipAccounts JSON-RPC method.
@@ -379,7 +381,15 @@ async def evaluate_and_execute_route(
         ],
     }
 
-    response = await http_client.post(JITO_BLOCK_ENGINE_URL, json=payload)
+    try:
+        response = await http_client.post(JITO_TEST_URL, json=payload)
+    except (httpx.ConnectTimeout, httpx.ConnectError) as exc:
+        return _result(
+            "FAILED",
+            f"Could not connect to Jito ({type(exc).__name__}); "
+            "bundle was not submitted and will not be retried automatically.",
+            **result_values,
+        )
     response.raise_for_status()
 
     try:
@@ -410,5 +420,36 @@ async def evaluate_and_execute_route(
         "SUBMITTED",
         "Jito accepted the bundle; landing and execution are not yet confirmed.",
         bundle_id=bundle_id,
+        submitted_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         **result_values,
     )
+
+
+def check_bundle_status(bundle_id: str):
+    # url = JITO_STATUS_URL
+    url = JITO_TEST_URL
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "getBundleStatuses",
+        "params": [[bundle_id]],
+    }
+    resp = requests.post(url, json=payload, timeout=10)
+    resp.raise_for_status()
+    data = resp.json()
+
+    # If bundle not found or not landed, result.value is null
+    value = data.get("result", {}).get("value")
+    if not value:
+        return None  # Not found / not landed
+
+    bundle = value[0]
+    return {
+        "bundle_id": bundle.get("bundle_id"),
+        "slot": bundle.get("slot"),
+        "confirmation_status": bundle.get(
+            "confirmation_status"
+        ),  # processed / confirmed / finalized
+        "err": bundle.get("err"),
+        "transactions": bundle.get("transactions"),
+    }

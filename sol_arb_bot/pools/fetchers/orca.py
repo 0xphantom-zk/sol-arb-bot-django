@@ -1,6 +1,4 @@
-import _osx_support
 import os
-from decimal import Decimal, localcontext
 
 from dotenv import load_dotenv
 
