@@ -281,6 +281,39 @@ class Command(BaseCommand):
             return
         self.stdout.write(self.style.SUCCESS(f"ATA cleanup: {cleanup}"))
 
+    async def exception_insufficient_WSOL_balance(
+        self, *, bundle_results, rpc_url, private_key, alt_addresses, wsol_balance
+    ) -> None:
+        for each_bundle in bundle_results.copy():
+            bundle_status = check_bundle_status(each_bundle["bundle_id"])
+            if bundle_status is None:
+                self.stdout.write(
+                    f"Bundle {each_bundle['bundle_id']} is not visible yet; will check again."
+                )
+                continue
+            self.stdout.write(
+                f"Bundle {bundle_status['bundle_id']} submitted_at={each_bundle['submitted_at']}: "
+                f"net_profit={each_bundle['net_profit']} "
+                f"confirmation_status={bundle_status['confirmation_status']}"
+                f" err={bundle_status['err']}"
+                f"transactions={bundle_status['transactions']}"
+            )
+        try:
+            asyncio.run(
+                self._cleanup_after_interrupt(
+                    rpc_url=rpc_url,
+                    private_key=private_key,
+                    alt_addresses=alt_addresses,
+                )
+            )
+        except Exception as exc:
+            self.stderr.write(
+                self.style.ERROR(f"Shutdown cleanup did not complete: {exc}")
+            )
+        self.stderr.write(
+            self.style.ERROR(f"Insufficient WSOL balance: {wsol_balance} lamports")
+        )
+
     async def _run(
         self,
         *,
@@ -307,6 +340,16 @@ class Command(BaseCommand):
                 # create all mint atas for all routes
                 if routes:
                     try:
+                        wsol_balance = await get_wsol_balance(rpc_url, private_key)
+                        if wsol_balance < 0.0001 * 10**9:
+                            await self.exception_insufficient_WSOL_balance(
+                                bundle_results=bundle_results,
+                                rpc_url=rpc_url,
+                                private_key=private_key,
+                                alt_addresses=alt_addresses,
+                                wsol_balance=wsol_balance,
+                            )
+                            break
                         _, mint_to_ata = await load_wallet_and_atas(
                             rpc_url=rpc_url,
                             private_key_base58=private_key,
@@ -332,6 +375,15 @@ class Command(BaseCommand):
                         try:
                             # get the current wsol balance for the payer account
                             wsol_balance = await get_wsol_balance(rpc_url, private_key)
+                            if wsol_balance < 0.0001 * 10**9:
+                                await self.exception_insufficient_WSOL_balance(
+                                    bundle_results=bundle_results,
+                                    rpc_url=rpc_url,
+                                    private_key=private_key,
+                                    alt_addresses=alt_addresses,
+                                    wsol_balance=wsol_balance,
+                                )
+                                break
                             trade_lamports = min(trade_size_lamports, wsol_balance)
                             swap_hops, profit = await sync_to_async(_route_swap_hops)(
                                 route,
