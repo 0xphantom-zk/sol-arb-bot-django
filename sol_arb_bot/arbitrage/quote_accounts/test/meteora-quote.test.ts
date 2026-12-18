@@ -1,7 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import BN from "bn.js";
-import { quoteWithBinArrayExpansion } from "../src/adapters/meteora-quote.js";
+import {
+  assertExecutableQuote,
+  quoteWithBinArrayExpansion,
+} from "../src/adapters/meteora-quote.js";
+
+test("Meteora quote rejects an incomplete fill for the requested amount", () => {
+  assert.throws(
+    () =>
+      assertExecutableQuote(
+        { consumedInAmount: new BN(18), outAmount: new BN(0) },
+        new BN(998511560),
+      ),
+    /Insufficient liquidity for full requested amount: consumed 18 of 998511560/,
+  );
+});
+
+test("Meteora quote rejects zero output for a fully consumed input", () => {
+  assert.throws(
+    () =>
+      assertExecutableQuote(
+        { consumedInAmount: new BN(100), outAmount: new BN(0) },
+        new BN(100),
+      ),
+    /zero output/,
+  );
+});
+
+test("Meteora quote accepts a complete fill with positive output", () => {
+  assert.doesNotThrow(() =>
+    assertExecutableQuote(
+      { consumedInAmount: new BN(100), outAmount: new BN(200) },
+      new BN(100),
+    ),
+  );
+});
 
 test("Meteora quote retries with more arrays after insufficient liquidity", async () => {
   const requestedCounts: number[] = [];

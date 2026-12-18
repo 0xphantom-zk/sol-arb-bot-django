@@ -173,11 +173,42 @@ def get_quote(
 
 # if __name__ == "__main__":
 #     result = get_quote(
-#         dex="orca",
-#         pool_address="83v8iPyZihDEjDdY8RdZddyZNyUtXngz69Lgo9Kt5d6d",
-#         quoted_amount_in=100000,
+#         dex="meteora",
+#         pool_address="HULPH39ikTov5n4AKVCbrPTG1rStXCcsdvu7Q1QpuayK",
+#         quoted_amount_in=99851156,
 #         mint_in="So11111111111111111111111111111111111111112",
-#         mint_out="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-#         slippage_bps=50,
+#         mint_out="Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+#         slippage_bps=100,
 #     )
 #     print(result)
+
+# SwapHop(
+#     dex="meteora",
+#     pool_address=Pubkey(
+#         HULPH39ikTov5n4AKVCbrPTG1rStXCcsdvu7Q1QpuayK,
+#     ),
+#     mint_in=Pubkey(
+#         So11111111111111111111111111111111111111112,
+#     ),
+#     mint_out=Pubkey(
+#         Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB,
+#     ),
+#     quoted_amount_in=18,
+#     quoted_amount_out=0,
+#     pool_accounts={
+#         "pool_state": "HULPH39ikTov5n4AKVCbrPTG1rStXCcsdvu7Q1QpuayK",
+#         "bin_array_bitmap_ext": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+#         "bin_array_bitmap_ext_writable": False,
+#         "reserve_x": "Fh3iTohwFGKcq1dUczBgS29kR893P9zwUJq3ChZVc4Zo",
+#         "reserve_y": "HJSr8J9UkPqs6ayx4232NiAv73uaaPgTXU3auvAf6FiV",
+#         "oracle": "6yaX8jkDxiLA1c9smaATbCnbszs1DDP9ZkdE3wBnXKsa",
+#         "bin_arrays": ["7dd1bMCLZvVxVcHCjM1yfyhwjdMzVVcXotNTjdejSTqJ"],
+#         "token_x_mint": "So11111111111111111111111111111111111111112",
+#         "token_y_mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+#         "token_x_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+#         "token_y_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+#         "event_authority": "D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6",
+#         "host_fee_in": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+#     },
+#     min_amount_out=0,
+# )

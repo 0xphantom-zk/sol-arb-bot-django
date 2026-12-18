@@ -14,6 +14,22 @@ interface MeteoraQuotePool<TBin, TQuote> {
   ): TQuote & { consumedInAmount: BN };
 }
 
+export function assertExecutableQuote(
+  quote: { consumedInAmount: BN; outAmount: BN },
+  requestedAmount: BN,
+) {
+  if (quote.consumedInAmount.lt(requestedAmount)) {
+    throw new Error(
+      `Insufficient liquidity for full requested amount: consumed ${quote.consumedInAmount.toString()} of ${requestedAmount.toString()}`,
+    );
+  }
+  if (quote.outAmount.isZero()) {
+    throw new Error(
+      "No executable liquidity: Meteora quote returned zero output",
+    );
+  }
+}
+
 export async function quoteWithBinArrayExpansion<TBin, TQuote>(
   pool: MeteoraQuotePool<TBin, TQuote>,
   swapForY: boolean,

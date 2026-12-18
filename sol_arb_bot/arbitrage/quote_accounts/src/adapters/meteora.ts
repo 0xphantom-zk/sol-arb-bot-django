@@ -6,7 +6,10 @@ import { env } from "../config.js";
 import { DexAdapter, QuoteRequest } from "../types.js";
 import { amountBN, minOut, responseBase } from "../utils.js";
 import { meteoraPoolAccounts } from "./account-mappers.js";
-import { quoteWithBinArrayExpansion } from "./meteora-quote.js";
+import {
+  assertExecutableQuote,
+  quoteWithBinArrayExpansion,
+} from "./meteora-quote.js";
 
 const require = createRequire(import.meta.url);
 const METEORA_DLMM_PROGRAM_ID = new PublicKey(
@@ -82,14 +85,16 @@ export class MeteoraAdapter implements DexAdapter {
       throw new Error("Requested mints do not match Meteora DLMM pool");
     }
 
+    const requestedAmount = amountBN(req.quoted_amount_in);
     const { bins, quote, binArrayCount, partialFill } =
       await quoteWithBinArrayExpansion<any, any>(
         pool,
         swapForY,
-        amountBN(req.quoted_amount_in),
+        requestedAmount,
         new BN(req.slippage_bps),
         env.METEORA_BIN_ARRAY_COUNT,
       );
+    assertExecutableQuote(quote, requestedAmount);
 
     const binArrayAddresses = (quote.binArraysPubkey ?? bins.map((b: any) => b.publicKey ?? b.pubkey))
       .map((v: any) => v?.toBase58?.() ?? String(v));
@@ -155,7 +160,6 @@ export class MeteoraAdapter implements DexAdapter {
         quote: stringifyBigInts(quote)
       },
       quote.fee?.toString?.() ?? null,
-      quote.consumedInAmount.toString(),
     );
   }
 }

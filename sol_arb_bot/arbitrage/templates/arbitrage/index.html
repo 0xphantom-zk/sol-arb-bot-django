@@ -12,11 +12,87 @@
       color: #222;
     }
 
+    .page-layout {
+      display: flex;
+      align-items: flex-start;
+      gap: 24px;
+    }
+
+    .page-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .wallet-panel {
+      width: 320px;
+      flex-shrink: 0;
+      border: 1px solid #ccc;
+      background: #fafafa;
+      padding: 16px;
+      position: sticky;
+      top: 24px;
+    }
+
+    .wallet-panel h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+    }
+
+    .wallet-row {
+      margin-bottom: 12px;
+    }
+
+    .wallet-row .label {
+      display: block;
+      font-size: 12px;
+      color: #555;
+      margin-bottom: 2px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .wallet-row .value {
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    .wallet-row .value.mono {
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    .wallet-row .sub,
+    .sub {
+      display: block;
+      margin-top: 2px;
+      font-size: 11px;
+      color: #777;
+      font-weight: 400;
+    }
+
+    .wallet-error {
+      color: #b42318;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+
     .status-bar {
       display: flex;
       align-items: center;
       gap: 8px;
       margin-bottom: 16px;
+    }
+
+    @media (max-width: 960px) {
+      .page-layout {
+        flex-direction: column;
+      }
+
+      .wallet-panel {
+        width: 100%;
+        position: static;
+      }
     }
 
     .status-dot {
@@ -79,6 +155,37 @@
       color: #b42318;
       font-weight: bold;
     }
+
+    .date-group {
+      margin-bottom: 28px;
+    }
+
+    .date-group h3 {
+      margin: 0 0 10px;
+      padding-bottom: 6px;
+      border-bottom: 2px solid #202124;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      word-break: break-all;
+    }
+
+    .status-pending {
+      color: #a16207;
+      font-weight: bold;
+    }
+
+    .status-ok {
+      color: #087d36;
+      font-weight: bold;
+    }
+
+    .status-err {
+      color: #b42318;
+      font-weight: bold;
+    }
   </style>
 </head>
 
@@ -104,7 +211,16 @@
     <button type="button" data-route="three">
       3 HOP
     </button>
+    <button type="button" data-route="jito">
+      Jito Bundle ({{ jito_total }})
+    </button>
+    <button type="button" data-route="logs">
+      Trading Logs ({{ trading_log_total }})
+    </button>
   </div>
+
+  <div class="page-layout">
+  <div class="page-main">
 
   <section id="routes-two">
     <h2>2-Hop Routes</h2>
@@ -201,6 +317,179 @@
     </table>
   </section>
 
+  <section id="jito-bundles" style="display:none">
+    <h2>Jito Bundle Results</h2>
+
+    {% for group in jito_groups %}
+    <div class="date-group">
+      <h3>{{ group.date|date:"Y-m-d" }} ({{ group.count }})</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Submitted</th>
+            <th>Bundle ID</th>
+            <th>Hops</th>
+            <th>Net Profit</th>
+            <th>Gross / Tip / Fee</th>
+            <th>Confirmation</th>
+            <th>Slot</th>
+            <th>Error</th>
+            <th>Transactions</th>
+            <th>Checked</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for bundle in group.bundles %}
+          <tr>
+            <td>{{ forloop.counter }}</td>
+            <td>{{ bundle.submitted_at|date:"H:i:s" }}</td>
+            <td class="mono">{{ bundle.bundle_id }}</td>
+            <td>{{ bundle.hops|default:"-" }}</td>
+            <td class="{% if bundle.net_profit and bundle.net_profit > 0 %}positive{% elif bundle.net_profit and bundle.net_profit < 0 %}negative{% endif %}">
+              {{ bundle.net_profit|default:"-" }}
+            </td>
+            <td>
+              {{ bundle.gross_profit|default:"-" }}
+              / {{ bundle.jito_tip|default:"-" }}
+              / {{ bundle.transaction_fee|default:"-" }}
+            </td>
+            <td class="{% if not bundle.confirmation_status %}status-pending{% elif bundle.err %}status-err{% else %}status-ok{% endif %}">
+              {% if bundle.confirmation_status %}
+                {{ bundle.confirmation_status }}
+              {% else %}
+                pending
+              {% endif %}
+            </td>
+            <td>{{ bundle.slot|default:"-" }}</td>
+            <td class="mono">{{ bundle.err|default:"-" }}</td>
+            <td class="mono">
+              {% if bundle.transactions %}
+                {{ bundle.transactions|join:", " }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+            <td>
+              {% if bundle.checked_at %}
+                {{ bundle.checked_at|date:"H:i:s" }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% empty %}
+    <p>No Jito bundles saved yet. Run <code>python manage.py simulate_execute_bot --live</code> to submit bundles.</p>
+    {% endfor %}
+  </section>
+
+  <section id="trading-logs" style="display:none">
+    <h2>Bot Wallet Trading Logs</h2>
+
+    {% for group in trading_log_groups %}
+    <div class="date-group">
+      <h3>{{ group.date|date:"Y-m-d" }} ({{ group.count }})</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Time</th>
+            <th>Event</th>
+            <th>Status</th>
+            <th>Route</th>
+            <th>Trade Size</th>
+            <th>Gross / Net</th>
+            <th>Fee / Tip</th>
+            <th>WSOL Before</th>
+            <th>Bundle ID</th>
+            <th>Reason / Error</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in group.logs %}
+          <tr>
+            <td>{{ forloop.counter }}</td>
+            <td>{{ log.logged_at|date:"H:i:s" }}</td>
+            <td>{{ log.event_type }}</td>
+            <td class="{% if log.status == 'SUBMITTED' or log.status == 'SIMULATED' %}status-ok{% elif log.status == 'ERROR' or log.status == 'FAILED' %}status-err{% else %}status-pending{% endif %}">
+              {{ log.status|default:"-" }}
+            </td>
+            <td>
+              {{ log.route_summary|default:"-" }}
+              {% if log.hops %}<div class="sub">{{ log.hops }} hop(s)</div>{% endif %}
+            </td>
+            <td>{{ log.trade_size_lamports|default:"-" }}</td>
+            <td>
+              {{ log.gross_profit_lamports|default:"-" }}
+              / {{ log.net_profit_lamports|default:"-" }}
+            </td>
+            <td>
+              {{ log.transaction_fee_lamports|default:"-" }}
+              / {{ log.jito_tip_lamports|default:"-" }}
+            </td>
+            <td>{{ log.wsol_balance_before|default:"-" }}</td>
+            <td class="mono">{{ log.bundle_id|default:"-" }}</td>
+            <td class="mono">
+              {% if log.error %}
+                {{ log.error }}
+              {% elif log.reason %}
+                {{ log.reason }}
+              {% else %}
+                -
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% empty %}
+    <p>No trading logs yet. Run the bot to record simulation and execution attempts.</p>
+    {% endfor %}
+  </section>
+
+  </div>
+
+  <aside class="wallet-panel" id="wallet-panel">
+    <h2>Bot Wallet</h2>
+
+    <div class="wallet-row">
+      <span class="label">Public Key</span>
+      <span class="value mono" id="wallet-public-key">Loading…</span>
+    </div>
+
+    <div class="wallet-row">
+      <span class="label">SOL Balance</span>
+      <span class="value" id="wallet-sol-balance">—</span>
+      <span class="sub" id="wallet-sol-lamports"></span>
+    </div>
+
+    <div class="wallet-row">
+      <span class="label">WSOL Balance</span>
+      <span class="value" id="wallet-wsol-balance">—</span>
+      <span class="sub" id="wallet-wsol-lamports"></span>
+    </div>
+
+    <div class="wallet-row">
+      <span class="label">Rent Fee (ATAs)</span>
+      <span class="value" id="wallet-rent-fee">—</span>
+      <span class="sub" id="wallet-rent-detail"></span>
+    </div>
+
+    <div class="wallet-row">
+      <span class="label">Consumed Transaction Fee</span>
+      <span class="value" id="wallet-tx-fee">—</span>
+      <span class="sub" id="wallet-tx-fee-detail"></span>
+    </div>
+
+    <div class="wallet-error" id="wallet-error" style="display:none"></div>
+  </aside>
+  </div>
+
   <script>
     let activeRoute = "all";
     let lastPoolVersion =
@@ -210,6 +499,8 @@
         ? null
         : Number(lastPoolVersion) * 1000;
     let lastChangeSeenAt = Date.now();
+    let liveRefreshInFlight = false;
+    let walletRefreshInFlight = false;
 
     const statusDot =
       document.getElementById("pools-status-dot");
@@ -219,6 +510,44 @@
       document.getElementById("pools-updated-label");
     const updatedTime =
       document.getElementById("local-pool-time");
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    function formatNumber(value, digits) {
+      if (value === null || value === undefined || value === "") {
+        return "-";
+      }
+      const number = Number(value);
+      if (Number.isNaN(number)) {
+        return "-";
+      }
+      return number.toFixed(digits);
+    }
+
+    function signedClass(value) {
+      const number = Number(value);
+      if (Number.isNaN(number)) {
+        return "";
+      }
+      if (number >= 0) {
+        return "positive";
+      }
+      return "negative";
+    }
+
+    function displayValue(value) {
+      if (value === null || value === undefined || value === "") {
+        return "-";
+      }
+      return escapeHtml(value);
+    }
 
     function formatTime(timestamp) {
       if (!timestamp) {
@@ -282,23 +611,26 @@
     }
 
     function showSelectedRoutes() {
-      const two =
-        document.getElementById("routes-two");
-
-      const three =
-        document.getElementById("routes-three");
+      const two = document.getElementById("routes-two");
+      const three = document.getElementById("routes-three");
+      const jito = document.getElementById("jito-bundles");
+      const logs = document.getElementById("trading-logs");
 
       two.style.display =
-        activeRoute === "all" ||
-        activeRoute === "two"
+        activeRoute === "all" || activeRoute === "two"
           ? "block"
           : "none";
 
       three.style.display =
-        activeRoute === "all" ||
-        activeRoute === "three"
+        activeRoute === "all" || activeRoute === "three"
           ? "block"
           : "none";
+
+      jito.style.display =
+        activeRoute === "jito" ? "block" : "none";
+
+      logs.style.display =
+        activeRoute === "logs" ? "block" : "none";
     }
 
     document
@@ -317,46 +649,357 @@
         });
       });
 
-    async function refreshTables() {
+    function renderPoolSteps(pools) {
+      return (pools || [])
+        .map(
+          (pool, index) =>
+            `<div>${index + 1}. <strong>${escapeHtml(
+              pool.dex
+            )}</strong> — ${escapeHtml(pool.pair_name)}</div>`
+        )
+        .join("");
+    }
+
+    function renderRoutesSection(title, routes, hops) {
+      const rows = (routes || [])
+        .map((route, index) => {
+          const path =
+            hops === 2
+              ? `WSOL → ${escapeHtml(route.middle_mint)} → WSOL`
+              : `WSOL → ${escapeHtml(route.middle_mint)} → ${escapeHtml(
+                  route.middle_2_mint
+                )} → WSOL`;
+
+          return `
+            <tr>
+              <td>${index + 1}</td>
+              <td>
+                ${path}
+                ${renderPoolSteps(route.pools)}
+              </td>
+              <td>${formatNumber(route.start_amount, 8)}</td>
+              <td>${formatNumber(route.end_amount, 8)}</td>
+              <td class="${signedClass(route.difference)}">
+                ${formatNumber(route.difference, 8)}
+              </td>
+              <td class="${signedClass(route.difference_percent)}">
+                ${formatNumber(route.difference_percent, 4)}%
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      const emptyRow = `
+        <tr>
+          <td colspan="6">No ${hops}-hop WSOL routes found.</td>
+        </tr>
+      `;
+
+      return `
+        <h2>${title}</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Route</th>
+              <th>Start WSOL</th>
+              <th>End WSOL</th>
+              <th>Difference</th>
+              <th>Difference %</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows || emptyRow}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function renderJitoSection(groups) {
+      if (!groups || groups.length === 0) {
+        return `
+          <h2>Jito Bundle Results</h2>
+          <p>No Jito bundles saved yet. Run <code>python manage.py simulate_execute_bot --live</code> to submit bundles.</p>
+        `;
+      }
+
+      const body = groups
+        .map((group) => {
+          const rows = group.bundles
+            .map((bundle, index) => {
+              const confirmation =
+                bundle.confirmation_status || "pending";
+              const confirmationClass = !bundle.confirmation_status
+                ? "status-pending"
+                : bundle.err
+                  ? "status-err"
+                  : "status-ok";
+              const netClass =
+                bundle.net_profit > 0
+                  ? "positive"
+                  : bundle.net_profit < 0
+                    ? "negative"
+                    : "";
+
+              return `
+                <tr>
+                  <td>${index + 1}</td>
+                  <td>${displayValue(bundle.submitted_at)}</td>
+                  <td class="mono">${displayValue(bundle.bundle_id)}</td>
+                  <td>${displayValue(bundle.hops)}</td>
+                  <td class="${netClass}">${displayValue(bundle.net_profit)}</td>
+                  <td>
+                    ${displayValue(bundle.gross_profit)}
+                    / ${displayValue(bundle.jito_tip)}
+                    / ${displayValue(bundle.transaction_fee)}
+                  </td>
+                  <td class="${confirmationClass}">${escapeHtml(confirmation)}</td>
+                  <td>${displayValue(bundle.slot)}</td>
+                  <td class="mono">${displayValue(bundle.err)}</td>
+                  <td class="mono">${
+                    bundle.transactions && bundle.transactions.length
+                      ? escapeHtml(bundle.transactions.join(", "))
+                      : "-"
+                  }</td>
+                  <td>${displayValue(bundle.checked_at)}</td>
+                </tr>
+              `;
+            })
+            .join("");
+
+          return `
+            <div class="date-group">
+              <h3>${escapeHtml(group.date)} (${group.count})</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Submitted</th>
+                    <th>Bundle ID</th>
+                    <th>Hops</th>
+                    <th>Net Profit</th>
+                    <th>Gross / Tip / Fee</th>
+                    <th>Confirmation</th>
+                    <th>Slot</th>
+                    <th>Error</th>
+                    <th>Transactions</th>
+                    <th>Checked</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `<h2>Jito Bundle Results</h2>${body}`;
+    }
+
+    function renderTradingLogsSection(groups) {
+      if (!groups || groups.length === 0) {
+        return `
+          <h2>Bot Wallet Trading Logs</h2>
+          <p>No trading logs yet. Run the bot to record simulation and execution attempts.</p>
+        `;
+      }
+
+      const body = groups
+        .map((group) => {
+          const rows = group.logs
+            .map((log, index) => {
+              const statusClass =
+                log.status === "SUBMITTED" || log.status === "SIMULATED"
+                  ? "status-ok"
+                  : log.status === "ERROR" || log.status === "FAILED"
+                    ? "status-err"
+                    : "status-pending";
+              const reason = log.error || log.reason || "-";
+
+              return `
+                <tr>
+                  <td>${index + 1}</td>
+                  <td>${displayValue(log.logged_at)}</td>
+                  <td>${displayValue(log.event_type)}</td>
+                  <td class="${statusClass}">${displayValue(log.status)}</td>
+                  <td>
+                    ${displayValue(log.route_summary)}
+                    ${
+                      log.hops
+                        ? `<div class="sub">${escapeHtml(log.hops)} hop(s)</div>`
+                        : ""
+                    }
+                  </td>
+                  <td>${displayValue(log.trade_size_lamports)}</td>
+                  <td>
+                    ${displayValue(log.gross_profit_lamports)}
+                    / ${displayValue(log.net_profit_lamports)}
+                  </td>
+                  <td>
+                    ${displayValue(log.transaction_fee_lamports)}
+                    / ${displayValue(log.jito_tip_lamports)}
+                  </td>
+                  <td>${displayValue(log.wsol_balance_before)}</td>
+                  <td class="mono">${displayValue(log.bundle_id)}</td>
+                  <td class="mono">${escapeHtml(reason)}</td>
+                </tr>
+              `;
+            })
+            .join("");
+
+          return `
+            <div class="date-group">
+              <h3>${escapeHtml(group.date)} (${group.count})</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Time</th>
+                    <th>Event</th>
+                    <th>Status</th>
+                    <th>Route</th>
+                    <th>Trade Size</th>
+                    <th>Gross / Net</th>
+                    <th>Fee / Tip</th>
+                    <th>WSOL Before</th>
+                    <th>Bundle ID</th>
+                    <th>Reason / Error</th>
+                  </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          `;
+        })
+        .join("");
+
+      return `<h2>Bot Wallet Trading Logs</h2>${body}`;
+    }
+
+    function applyLiveData(data) {
+      document.getElementById("routes-two").innerHTML =
+        renderRoutesSection("2-Hop Routes", data.routes_two, 2);
+      document.getElementById("routes-three").innerHTML =
+        renderRoutesSection("3-Hop Routes", data.routes_three, 3);
+      document.getElementById("jito-bundles").innerHTML =
+        renderJitoSection(data.jito_groups);
+      document.getElementById("trading-logs").innerHTML =
+        renderTradingLogsSection(data.trading_log_groups);
+
+      const jitoButton = document.querySelector(
+        '[data-route="jito"]'
+      );
+      const logsButton = document.querySelector(
+        '[data-route="logs"]'
+      );
+      if (jitoButton) {
+        jitoButton.textContent = `Jito Bundle (${data.jito_total || 0})`;
+      }
+      if (logsButton) {
+        logsButton.textContent = `Trading Logs (${
+          data.trading_log_total || 0
+        })`;
+      }
+
+      showSelectedRoutes();
+    }
+
+    async function refreshLiveData() {
+      if (liveRefreshInFlight) {
+        return;
+      }
+      liveRefreshInFlight = true;
       try {
         const response = await fetch(
-          "/arbitrage/",
+          "/arbitrage/live-data/",
           { cache: "no-store" }
         );
-
         if (!response.ok) {
           return;
         }
-
-        const html = await response.text();
-        const documentCopy =
-          new DOMParser().parseFromString(
-            html,
-            "text/html"
-          );
-
-        for (const id of [
-          "routes-two",
-          "routes-three",
-        ]) {
-          const current =
-            document.getElementById(id);
-
-          const updated =
-            documentCopy.getElementById(id);
-
-          if (current && updated) {
-            current.innerHTML =
-              updated.innerHTML;
-          }
-        }
-
-        showSelectedRoutes();
+        const data = await response.json();
+        applyLiveData(data);
       } catch (error) {
-        console.error(
-          "Table refresh failed:",
-          error
+        console.error("Live data refresh failed:", error);
+      } finally {
+        liveRefreshInFlight = false;
+      }
+    }
+
+    function formatSol(value) {
+      if (value === null || value === undefined) {
+        return "—";
+      }
+      return Number(value).toFixed(9) + " SOL";
+    }
+
+    function formatLamports(value) {
+      if (value === null || value === undefined) {
+        return "";
+      }
+      return Number(value).toLocaleString() + " lamports";
+    }
+
+    function renderWalletStatus(data) {
+      document.getElementById("wallet-public-key").textContent =
+        data.public_key || "Not configured";
+      document.getElementById("wallet-sol-balance").textContent =
+        formatSol(data.sol_balance);
+      document.getElementById("wallet-sol-lamports").textContent =
+        formatLamports(data.sol_lamports);
+      document.getElementById("wallet-wsol-balance").textContent =
+        formatSol(data.wsol_balance);
+      document.getElementById("wallet-wsol-lamports").textContent =
+        formatLamports(data.wsol_lamports);
+      document.getElementById("wallet-rent-fee").textContent =
+        formatSol(data.rent_fee);
+      document.getElementById("wallet-rent-detail").textContent =
+        data.ata_count !== undefined
+          ? formatLamports(data.rent_lamports) +
+            ` across ${data.ata_count} ATA(s)`
+          : formatLamports(data.rent_lamports);
+      document.getElementById("wallet-tx-fee").textContent =
+        formatSol(data.consumed_transaction_fee);
+      document.getElementById("wallet-tx-fee-detail").textContent =
+        formatLamports(data.consumed_tx_fee_lamports) +
+        (data.consumed_jito_tip_lamports
+          ? ` (+ ${formatLamports(
+              data.consumed_jito_tip_lamports
+            )} Jito tips)`
+          : "");
+
+      const errorEl = document.getElementById("wallet-error");
+      if (data.error) {
+        errorEl.style.display = "block";
+        errorEl.textContent = data.error;
+      } else {
+        errorEl.style.display = "none";
+        errorEl.textContent = "";
+      }
+    }
+
+    async function refreshWalletStatus() {
+      if (walletRefreshInFlight) {
+        return;
+      }
+      walletRefreshInFlight = true;
+      try {
+        const response = await fetch(
+          "/arbitrage/wallet-status/",
+          { cache: "no-store" }
         );
+        if (!response.ok) {
+          throw new Error("Wallet status unavailable");
+        }
+        const data = await response.json();
+        renderWalletStatus(data);
+      } catch (error) {
+        const errorEl = document.getElementById("wallet-error");
+        errorEl.style.display = "block";
+        errorEl.textContent = "Could not load wallet status.";
+      } finally {
+        walletRefreshInFlight = false;
       }
     }
 
@@ -364,10 +1007,12 @@
     showSelectedRoutes();
 
     checkPools();
-    refreshTables();
+    refreshLiveData();
+    refreshWalletStatus();
 
     setInterval(checkPools, 5000);
-    setInterval(refreshTables, 10000);
+    setInterval(refreshLiveData, 5000);
+    setInterval(refreshWalletStatus, 5000);
   </script>
 </body>
 </html>
